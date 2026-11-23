@@ -256,14 +256,6 @@ void herc_SetDrawLoad(CPUState* cpu) {
     psyq_unimplemented("SetDrawLoad", cpu);
 }
 
-void herc_SetDrawMode(CPUState* cpu) {
-    psyq_unimplemented("SetDrawMode", cpu);
-}
-
-void herc_SetDrawMove(CPUState* cpu) {
-    psyq_unimplemented("SetDrawMove", cpu);
-}
-
 void herc_SetGraphQueue(CPUState* cpu) {
     psyq_unimplemented("SetGraphQueue", cpu);
 }

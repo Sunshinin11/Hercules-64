@@ -13,8 +13,9 @@ void herc__patch_gte(CPUState* cpu) {
 }
 
 void herc_SetGeomOffset(CPUState* cpu) {
-    g_gte.OFX = (int32_t)cpu->gpr[4];
-    g_gte.OFY = (int32_t)cpu->gpr[5];
+    /* SetGeomOffset receives whole pixels; the GTE registers use 16.16. */
+    g_gte.OFX = (int32_t)(cpu->gpr[4] << 16);
+    g_gte.OFY = (int32_t)(cpu->gpr[5] << 16);
     HLOG("[GTE] SetGeomOffset(OFX=%ld, OFY=%ld)\n", (long)g_gte.OFX, (long)g_gte.OFY);
 }
 

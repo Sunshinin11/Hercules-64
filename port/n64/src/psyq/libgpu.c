@@ -7,7 +7,7 @@
 #include "n64_rt.h"
 #include "herc_psyq.h"
 
-#define FB_WIDTH   320
+#define FB_WIDTH   352
 #define FB_HEIGHT  256
 
 /* PS1 VRAM in RDRAM (1024x512 16-bit halfwords = 1 MB) */
@@ -46,6 +46,8 @@ static uint16_t s_fb_pixels[2][FB_WIDTH * FB_HEIGHT] __attribute__((aligned(64))
 static surface_t s_ps1_fb[2];
 static int s_draw_buf_idx = 0;   /* Active RDP drawing target (0 or 1) */
 static int s_disp_buf_idx = 1;   /* Active VI scanout buffer (0 or 1) */
+/* Hercules places the two drawing areas at y=0 and y=height in VRAM. */
+static HercRect s_draw_buffers[2] = {{0, 0, 320, 256}, {0, 256, 320, 256}};
 /* Buffers: o jogo ve 2 buffers logicos (y<256 e y>=256), mas o desenho vai sempre para o buffer FISICO que
  * nao esta na tela, e a tela so troca quando algo foi realmente desenhado (evita desenhar no buffer exibido
  * e apresentar um buffer so com o fundo limpo quando o jogo chama VSync mais de uma vez por quadro). */
@@ -123,22 +125,25 @@ static void psyq_ensure_rdpq_attached(void) {
 #endif
 }
 
-static void apply_scissor_and_bg(void) {
+static void apply_draw_scissor(bool clear_background) {
     psyq_ensure_rdpq_attached();
-    int y_base = s_draw_buf_idx * 256;
+    const HercRect *buffer = &s_draw_buffers[s_draw_buf_idx];
+    int y_base = buffer->y;
     int x0 = s_cur_drawenv.clip.x;
     int y0 = s_cur_drawenv.clip.y - y_base;
     int x1 = x0 + s_cur_drawenv.clip.w;
     int y1 = y0 + s_cur_drawenv.clip.h;
     if (x0 < 0) x0 = 0;
     if (y0 < 0) y0 = 0;
-    if (x1 > FB_WIDTH) x1 = FB_WIDTH;
-    if (y1 > FB_HEIGHT) y1 = FB_HEIGHT;
+    if (x0 >= buffer->w) x0 = buffer->w - 1;
+    if (y0 >= buffer->h) y0 = buffer->h - 1;
+    if (x1 > buffer->w) x1 = buffer->w;
+    if (y1 > buffer->h) y1 = buffer->h;
     if (x1 <= x0) x1 = x0 + 1;
     if (y1 <= y0) y1 = y0 + 1;
     rdpq_set_scissor(x0, y0, x1, y1);
 
-    if (s_cur_drawenv.isbg) {
+    if (clear_background && s_cur_drawenv.isbg) {
         rdpq_set_mode_fill(RGBA32(s_cur_drawenv.r0, s_cur_drawenv.g0, s_cur_drawenv.b0, 255));
         rdpq_fill_rectangle(x0, y0, x1, y1);
     }
@@ -207,7 +212,8 @@ volatile int g_herc_stage = 0;   /* diagnostico: onde o jogo esta dentro de psyq
 void psyq_present_frame(void) {
     g_herc_stage = 1;
     init_framebuffers_if_needed();
-    if (s_prims_since_present && s_frame_open) {
+    bool submitted = s_prims_since_present && s_frame_open;
+    if (submitted) {
         /* Quadro completo: espera o RDP e mostra o buffer recem-desenhado ANTES do vblank. O callback de VSync
          * do jogo troca o alvo de desenho logo depois, e o desenho seguinte cai no outro buffer. */
         if (s_rdpq_attached) {
@@ -222,7 +228,11 @@ void psyq_present_frame(void) {
         s_phys_shown = s_phys_draw;
         s_frame_open = false;
         s_prims_since_present = false;
-        vi_show(&s_ps1_fb[s_phys_shown]);
+        const HercRect *buffer = &s_draw_buffers[s_draw_buf_idx];
+        surface_t visible = s_ps1_fb[s_phys_shown];
+        visible.width = buffer->w;
+        visible.height = buffer->h;
+        vi_show(&visible);
     } else if (s_rdpq_attached) {
         rdpq_detach();   /* so o fill do fundo esta pendente: o quadro continua aberto, a tela nao muda */
         s_rdpq_attached = false;
@@ -232,8 +242,9 @@ void psyq_present_frame(void) {
     { extern int herc_vbl_count(void); if (s_frame_counter >= 700 && s_frame_counter < 730) debugf("[P %d %d]\n", herc_vbl_count(), show_idx); }
 #endif
     g_herc_stage = 4;
-    {   /* espera o proximo VBlank pelo contador do nosso handler de VI, com limite de 50 ms: o vi_wait_vblank da
-         * libdragon ficava preso para sempre depois que o jogo reconfigura o video ao iniciar a fase */
+    if (submitted) {
+        /* Let the VI latch the new front buffer before the old one can be drawn again.
+         * The caller already handles pacing when no new buffer was queued. */
         extern int herc_vbl_count(void);
         int c0 = herc_vbl_count();
         uint32_t t0 = timer_ticks();
@@ -284,22 +295,28 @@ uint32_t psyq_get_frame_counter(void) {
  * Bounded Texture Cache
  * ========================================================================= */
 #define TEX_CACHE_SIZE 32
-#define TMEM_MAX_TEXELS_CI4  8192
-#define TMEM_MAX_TEXELS_CI8  4096
-#define TMEM_MAX_TEXELS_15B  2048
+
+static int texture_pitch(int format, int width) {
+    int bytes = format == 0 ? (width + 1) / 2 : format == 1 ? width : width * 2;
+    return (bytes + 7) & ~7;
+}
+
+static int texture_budget(int format) {
+    return format < 2 ? 2048 : 4096; /* CI uses the upper half of TMEM for the TLUT. */
+}
 
 typedef struct {
     bool valid;
     uint16_t tpage;
     uint16_t clut;
     uint8_t format; /* 0=CI4, 1=CI8, 2=15-bit */
-    uint8_t u, v, w, h;
+    uint8_t u, v;
+    uint16_t w, h;
     /* VRAM bounding box for invalidation */
     int16_t vram_x, vram_y, vram_w, vram_h;
     int16_t clut_x, clut_y;
     surface_t surf;
-    uint32_t last_used;
-    uint32_t use_seq; /* sequencia global do ultimo comando enfileirado que le data/tlut */
+    uint64_t use_seq; /* sequencia global do ultimo comando enfileirado que le data/tlut */
     uint16_t tlut[256] __attribute__((aligned(8)));
     /* Semitransparencia PS1: so os texels com o bit STP (bit 15) sao misturados; os demais ficam opacos.
      * tlut_opq mostra so os texels sem STP, tlut_stp so os com STP (duas passadas). */
@@ -315,8 +332,8 @@ static TexCacheEntry s_tex_cache[TEX_CACHE_SIZE];
 
 /* O RDP le data/tlut de forma assincrona (fila do RSP). Antes de reescrever uma
  * entrada que pode ainda estar na fila, esperamos o RSP esvaziar (uma vez por lote). */
-static uint32_t s_tex_use_seq = 0;
-static uint32_t s_tex_synced_seq = 0;
+static uint64_t s_tex_use_seq = 0;
+static uint64_t s_tex_synced_seq = 0;
 
 static void tex_cache_invalidate_rect(int16_t rx, int16_t ry, int16_t rw, int16_t rh) {
     int rx1 = rx + rw;
@@ -343,7 +360,7 @@ static void tex_cache_invalidate_rect(int16_t rx, int16_t ry, int16_t rw, int16_
 }
 
 static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t format,
-                                   uint8_t u, uint8_t v, uint8_t w, uint8_t h) {
+                                   uint8_t u, uint8_t v, uint16_t w, uint16_t h) {
     if (w == 0 || h == 0) return NULL;
 
     /* 1. Cache lookup */
@@ -352,22 +369,23 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
         if (e->valid && e->tpage == tpage && e->clut == clut &&
             e->format == format && e->u == u && e->v == v &&
             e->w == w && e->h == h) {
-            e->last_used = s_frame_counter;
             e->use_seq = ++s_tex_use_seq;
             return e;
         }
     }
 
     /* 2. Allocate LRU entry */
+    int stride = texture_pitch(format, w);
+    if (stride * h > texture_budget(format)) return NULL;
     int best_slot = 0;
-    uint32_t oldest = 0xFFFFFFFFu;
+    uint64_t oldest = UINT64_MAX;
     for (int i = 0; i < TEX_CACHE_SIZE; i++) {
         if (!s_tex_cache[i].valid) {
             best_slot = i;
             break;
         }
-        if (s_tex_cache[i].last_used < oldest) {
-            oldest = s_tex_cache[i].last_used;
+        if (s_tex_cache[i].use_seq < oldest) {
+            oldest = s_tex_cache[i].use_seq;
             best_slot = i;
         }
     }
@@ -384,7 +402,6 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
     e->clut = clut;
     e->format = format;
     e->u = u; e->v = v; e->w = w; e->h = h;
-    e->last_used = s_frame_counter;
 
     int page_x = (tpage & 0x0F) * 64;
     int page_y = ((tpage >> 4) & 1) * 256;
@@ -395,12 +412,9 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
     e->clut_y = clut_y;
 
     /* 3. Convert on demand */
+    memset(e->data, 0, stride * h);
     if (format == 0) {
         /* 4-bit CI4: 2 texels per byte. N64 requires left pixel in high nibble! */
-        int stride = ((w + 1) / 2 + 7) & ~7;
-        if (stride * h > (int)sizeof(e->data)) stride = sizeof(e->data) / h;
-        memset(e->data, 0, stride * h);
-
         for (int row = 0; row < h; row++) {
             int vy = (page_y + v + row) & 511;
             uint8_t *dst = &e->data[row * stride];
@@ -434,16 +448,8 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
                 e->tlut_sub[i] = ((c15 & 0x8000) && c15 != 0) ? (uint16_t)mx : 0;
             }
         }
-        e->vram_x = (page_x + (u >> 2)) & 1023;
-        e->vram_y = (page_y + v) & 511;
-        e->vram_w = (w + 3) / 4;
-        e->vram_h = h;
     } else if (format == 1) {
         /* 8-bit CI8: 1 texel per byte */
-        int stride = (w + 7) & ~7;
-        if (stride * h > (int)sizeof(e->data)) stride = sizeof(e->data) / h;
-        memset(e->data, 0, stride * h);
-
         for (int row = 0; row < h; row++) {
             int vy = (page_y + v + row) & 511;
             uint8_t *dst = &e->data[row * stride];
@@ -469,16 +475,8 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
                 e->tlut_sub[i] = ((c15 & 0x8000) && c15 != 0) ? (uint16_t)mx : 0;
             }
         }
-        e->vram_x = (page_x + (u >> 1)) & 1023;
-        e->vram_y = (page_y + v) & 511;
-        e->vram_w = (w + 1) / 2;
-        e->vram_h = h;
     } else {
         /* 15-bit direct RGB -> RGBA16 */
-        int stride = (w * 2 + 7) & ~7;
-        if (stride * h > (int)sizeof(e->data)) stride = sizeof(e->data) / h;
-        memset(e->data, 0, stride * h);
-
         for (int row = 0; row < h; row++) {
             int vy = (page_y + v + row) & 511;
             uint16_t *dst = (uint16_t*)&e->data[row * stride];
@@ -489,11 +487,20 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
             }
         }
         e->surf = surface_make(e->data, FMT_RGBA16, w, h, stride);
-        e->vram_x = (page_x + u) & 1023;
-        e->vram_y = (page_y + v) & 511;
-        e->vram_w = w;
-        e->vram_h = h;
     }
+    int texels_per_word = 4 >> format;
+    int first_word = u + w > 256 ? 0 : u / texels_per_word;
+    int end_word = ((u + w > 256 ? 256 : u + w) + texels_per_word - 1) / texels_per_word;
+    e->vram_x = page_x + first_word;
+    e->vram_w = end_word - first_word;
+    if (e->vram_x >= 1024) {
+        e->vram_x -= 1024;
+    } else if (e->vram_x + e->vram_w > 1024) {
+        e->vram_x = 0;
+        e->vram_w = 1024;
+    }
+    e->vram_y = page_y + (v + h > 256 ? 0 : v);
+    e->vram_h = v + h > 256 ? 256 : h;
 
     /* O RDP le a RAM direto: descarregar o cache de dados da CPU (textura e paleta) */
     data_cache_hit_writeback(e->data, (e->surf.stride * e->surf.height + 15) & ~15);
@@ -511,7 +518,7 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
 /* Uma passada de desenho texturizado: modo, paleta, combinador, mistura (abr < 0 = opaco) e upload da textura.
  * PS1: abr 0 = B/2+F/2, 1 = B+F, 2 = B-F (aproximado por escurecimento), 3 = B+F/4. */
 static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, int abr,
-                          uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code) {
+                          uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code, bool shaded) {
     rdpq_set_mode_standard();
     rdpq_mode_filter(FILTER_POINT);
     rdpq_mode_alphacompare(1);
@@ -543,7 +550,9 @@ static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, int abr
     }
 
     /* Combinador: modulacao PS1 (128 = 1.0) */
-    if ((code & 1) != 0 || (r0 >= 128 && g0 >= 128 && b0 >= 128)) {
+    if (shaded) {
+        rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
+    } else if ((code & 1) != 0 || (r0 >= 128 && g0 >= 128 && b0 >= 128)) {
         rdpq_mode_combiner(RDPQ_COMBINER_TEX);
     } else {
         uint8_t pr = (r0 * 2 > 255) ? 255 : (r0 * 2);
@@ -584,40 +593,31 @@ static void draw_sprt(int16_t x0, int16_t y0, int16_t w, int16_t h,
     int tformat = (tpage >> 7) & 3;
     if (tformat > 2) tformat = 0;
 
-    int max_texels = (tformat == 0 ? TMEM_MAX_TEXELS_CI4 :
-                     (tformat == 1 ? TMEM_MAX_TEXELS_CI8 : TMEM_MAX_TEXELS_15B));
-    int max_h = max_texels / w;
-    if (max_h <= 0) max_h = 1;
-    if (max_h > 256) max_h = 256;
+    int passes = ((code & 2) && tformat < 2) ? 2 : 1;
+    int abr = (tpage >> 5) & 3;
+    for (int tile_x = 0; tile_x < w; tile_x += 256) {
+        int tile_w = w - tile_x < 256 ? w - tile_x : 256;
+        int max_h = texture_budget(tformat) / texture_pitch(tformat, tile_w);
+        if (max_h > 256) max_h = 256;
+        for (int tile_y = 0; tile_y < h; tile_y += max_h) {
+            int tile_h = h - tile_y < max_h ? h - tile_y : max_h;
+            int draw_x = x0 + tile_x;
+            int draw_y = y0 + tile_y;
+            TexCacheEntry *e = tex_cache_get(tpage, clut, tformat, u0 + tile_x, v0 + tile_y, tile_w, tile_h);
+            if (!e) continue;
 
-    int cur_y = 0;
-    while (cur_y < h) {
-        int strip_h = h - cur_y;
-        if (strip_h > max_h) strip_h = max_h;
-
-        int sx0 = x0;
-        int sy0 = y0 + cur_y;
-        int sx1 = sx0 + w;
-        int sy1 = sy0 + strip_h;
-        uint8_t cur_v = (v0 + cur_y) & 255;
-
-        TexCacheEntry *e = tex_cache_get(tpage, clut, tformat, u0, cur_v, w, strip_h);
-        if (!e) break;
-
-        int passes = ((code & 2) && tformat < 2) ? 2 : 1;
-        int abr = (tpage >> 5) & 3;
-        for (int pass = 0; pass < passes; pass++) {
-            uint16_t *tl = (passes == 2) ? (pass == 0 ? e->tlut_opq : e->tlut_stp) : e->tlut;
-            int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
-            herc_tex_pass(e, tformat, tl, blend, r0, g0, b0, code);
-            rdpq_texture_rectangle(TILE0, sx0, sy0, sx1, sy1, 0, 0);
+            for (int pass = 0; pass < passes; pass++) {
+                uint16_t *tl = (passes == 2) ? (pass == 0 ? e->tlut_opq : e->tlut_stp) : e->tlut;
+                int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
+                herc_tex_pass(e, tformat, tl, blend, r0, g0, b0, code, false);
+                rdpq_texture_rectangle(TILE0, draw_x, draw_y, draw_x + tile_w, draw_y + tile_h, 0, 0);
+            }
         }
-        cur_y += strip_h;
     }
 }
 
 /* Vertice no espaco da textura: x,y de tela e u,v continuos (texels desde o canto da caixa) */
-typedef struct { float x, y, u, v; } PolyV;
+typedef struct { float x, y, u, v; float rgb[3]; } PolyV;
 
 /* Recorta o poligono contra u/v >= ou <= limite (Sutherland-Hodgman); interpola x,y,u,v */
 static int poly_clip(const PolyV *in, int n, PolyV *out, int use_v, float bound, int keep_ge) {
@@ -635,6 +635,8 @@ static int poly_clip(const PolyV *in, int n, PolyV *out, int use_v, float bound,
             c.y = a->y + (b->y - a->y) * t;
             c.u = a->u + (b->u - a->u) * t;
             c.v = a->v + (b->v - a->v) * t;
+            for (int channel = 0; channel < 3; channel++)
+                c.rgb[channel] = a->rgb[channel] + (b->rgb[channel] - a->rgb[channel]) * t;
             out[m++] = c;
         }
     }
@@ -653,10 +655,35 @@ static int tri_clip_to_tile(const PolyV *tri, float u0, float u1, float v0, floa
     return n < 3 ? 0 : n;
 }
 
-static void draw_poly_ft(int n_verts, const int16_t *x, const int16_t *y,
-                         const uint8_t *u, const uint8_t *v,
-                         uint16_t tpage, uint16_t clut,
-                         uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code) {
+static void draw_textured_poly(int n_verts, const int16_t *x, const int16_t *y,
+                               const uint8_t *u, const uint8_t *v,
+                               uint16_t tpage, uint16_t clut,
+                               const uint8_t colors[4][3], uint8_t code) {
+    bool shaded = (code & 0x11) == 0x10;
+    const rdpq_trifmt_t *triangle_format = shaded ? &TRIFMT_SHADE_TEX : &TRIFMT_TEX;
+    const int tex_offset = shaded ? 6 : 2;
+
+    /* Reject a polygon only if all its vertices are outside the same
+     * scissor edge. Use the original path for degenerate draw areas. */
+    const HercRect *buffer = &s_draw_buffers[s_draw_buf_idx];
+    const HercRect *clip = &s_cur_drawenv.clip;
+    int left = clip->x;
+    int top = clip->y - buffer->y;
+    int right = left + clip->w;
+    int bottom = top + clip->h;
+    if (clip->w > 0 && clip->h > 0 && right > 0 && bottom > 0 &&
+        left < buffer->w && top < buffer->h) {
+        if (left < 0) left = 0;
+        if (top < 0) top = 0;
+        if (right > buffer->w) right = buffer->w;
+        if (bottom > buffer->h) bottom = buffer->h;
+        unsigned outside = 15;
+        for (int i = 0; i < n_verts && outside; i++)
+            outside &= (x[i] < left) | ((x[i] >= right) << 1) |
+                       ((y[i] < top) << 2) | ((y[i] >= bottom) << 3);
+        if (outside) return;
+    }
+
     psyq_ensure_rdpq_attached();
     int tformat = (tpage >> 7) & 3;
     if (tformat > 2) tformat = 0;
@@ -675,12 +702,10 @@ static void draw_poly_ft(int n_verts, const int16_t *x, const int16_t *y,
     /* Maior tile que cabe na TMEM (linhas alinhadas a 8 bytes; CI4/CI8 dividem a TMEM com a paleta) */
     int tw = W, th = H;
     for (;;) {
-        int bpr = (tformat == 0) ? (tw + 1) / 2 : (tformat == 1 ? tw : tw * 2);
-        int pitch = (bpr + 7) & ~7;
-        int limit = (tformat == 2) ? 4096 : 2048;
-        if (pitch * th <= limit || (tw <= 1 && th <= 1)) break;
+        if (texture_pitch(tformat, tw) * th <= texture_budget(tformat)) break;
         if (tw >= th) tw = (tw + 1) / 2; else th = (th + 1) / 2;
     }
+    bool split_texture = tw < W || th < H;
 
     /* Triangulos em coordenadas continuas de textura (u-min_u, v-min_v) */
     PolyV tris[2][3];
@@ -693,6 +718,10 @@ static void draw_poly_ft(int n_verts, const int16_t *x, const int16_t *y,
             tris[t][k].y = (float)y[i];
             tris[t][k].u = (float)(u[i] - min_u);
             tris[t][k].v = (float)(v[i] - min_v);
+            for (int channel = 0; channel < 3; channel++) {
+                int intensity = shaded ? colors[i][channel] : 0;
+                tris[t][k].rgb[channel] = intensity < 128 ? intensity * (1.0f / 128.0f) : 1.0f;
+            }
         }
     }
 
@@ -703,13 +732,17 @@ static void draw_poly_ft(int n_verts, const int16_t *x, const int16_t *y,
             float tu0 = (float)tx, tu1 = (float)(tx + w), tv0 = (float)ty, tv1 = (float)(ty + h);
 
             PolyV clipped[2][12];
-            int cn[2] = { 0, 0 };
-            bool any = false;
-            for (int t = 0; t < ntri; t++) {
-                cn[t] = tri_clip_to_tile(tris[t], tu0, tu1, tv0, tv1, clipped[t]);
-                if (cn[t]) any = true;
+            const PolyV *vertices[2] = {tris[0], tris[1]};
+            int cn[2] = {3, 3};
+            if (split_texture) {
+                bool any = false;
+                for (int t = 0; t < ntri; t++) {
+                    cn[t] = tri_clip_to_tile(tris[t], tu0, tu1, tv0, tv1, clipped[t]);
+                    vertices[t] = clipped[t];
+                    if (cn[t]) any = true;
+                }
+                if (!any) continue;
             }
-            if (!any) continue;
 
             TexCacheEntry *e = tex_cache_get(tpage, clut, tformat, min_u + tx, min_v + ty, w, h);
             if (!e) continue;
@@ -719,28 +752,49 @@ static void draw_poly_ft(int n_verts, const int16_t *x, const int16_t *y,
             for (int pass = 0; pass < passes; pass++) {
                 uint16_t *tl = (passes == 2) ? (pass == 0 ? e->tlut_opq : e->tlut_stp) : e->tlut;
                 int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
-                herc_tex_pass(e, tformat, tl, blend, r0, g0, b0, code);
-
-                /* TRIFMT_TEX le S, T e W nos indices 2, 3 e 4 (W = 1) */
+                herc_tex_pass(e, tformat, tl, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
                 for (int t = 0; t < ntri; t++) {
                     int n = cn[t];
                     if (!n) continue;
-                    float vt[12][5];
+                    float vt[12][9];
                     for (int i = 0; i < n; i++) {
-                        vt[i][0] = clipped[t][i].x;
-                        vt[i][1] = clipped[t][i].y;
-                        vt[i][2] = clipped[t][i].u - tu0;
-                        vt[i][3] = clipped[t][i].v - tv0;
-                        vt[i][4] = 1.0f;
+                        const PolyV *vertex = &vertices[t][i];
+                        vt[i][0] = vertex->x;
+                        vt[i][1] = vertex->y;
+                        if (shaded) {
+                            vt[i][2] = vertex->rgb[0];
+                            vt[i][3] = vertex->rgb[1];
+                            vt[i][4] = vertex->rgb[2];
+                            vt[i][5] = 1.0f;
+                        }
+                        vt[i][tex_offset] = vertex->u - tu0;
+                        vt[i][tex_offset + 1] = vertex->v - tv0;
+                        vt[i][tex_offset + 2] = 1.0f;
                     }
-                    for (int i = 1; i + 1 < n; i++) rdpq_triangle(&TRIFMT_TEX, vt[0], vt[i], vt[i + 1]);
+                    for (int i = 1; i + 1 < n; i++)
+                        rdpq_triangle(triangle_format, vt[0], vt[i], vt[i + 1]);
                 }
-            }        }
+            }
+        }
     }
 }
+static void move_image(int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t dst_x, int16_t dst_y);
+
 static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
+    /* SetDrawMove prefixes the VRAM copy command with a texture-cache flush. */
+    if (code == 0x01 && len == 5) {
+        p += 4;
+        code = n64_mem_read_u8(p + 7);
+        len--;
+    }
+    if (code == 0x80 && len >= 4) {
+        move_image(n64_mem_read_u16(p + 8), n64_mem_read_u16(p + 10),
+                   n64_mem_read_u16(p + 16), n64_mem_read_u16(p + 18),
+                   n64_mem_read_u16(p + 12), n64_mem_read_u16(p + 14));
+        return;
+    }
     psyq_ensure_rdpq_attached();
-    int y_base = s_draw_buf_idx * 256;
+    int y_base = s_draw_buffers[s_draw_buf_idx].y;
     int ofx = s_cur_drawenv.ofs[0];
     int ofy = s_cur_drawenv.ofs[1] - y_base;
 
@@ -754,30 +808,37 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
         return;
     }
     if (code >= 0xE2 && code <= 0xE5) {
-        uint32_t w1 = n64_mem_read_u32(p + 4);
-        if (code == 0xE3) {
-            /* DR_AREA top-left */
-            s_prim_hist.dr_area++;
-            s_cur_drawenv.clip.x = (int16_t)(w1 & 1023);
-            s_cur_drawenv.clip.y = (int16_t)((w1 >> 10) & 1023);
-        } else if (code == 0xE4) {
-            /* DR_AREA bottom-right */
-            s_prim_hist.dr_area++;
-            int16_t x1 = (int16_t)(w1 & 1023);
-            int16_t y1 = (int16_t)((w1 >> 10) & 1023);
-            s_cur_drawenv.clip.w = x1 - s_cur_drawenv.clip.x;
-            s_cur_drawenv.clip.h = y1 - s_cur_drawenv.clip.y;
-            apply_scissor_and_bg();
-        } else if (code == 0xE5) {
-            /* DR_OFFSET */
-            s_prim_hist.dr_offset++;
-            int16_t ox = (int16_t)(w1 & 2047);
-            int16_t oy = (int16_t)((w1 >> 11) & 2047);
-            if (ox & 1024) ox -= 2048;
-            if (oy & 1024) oy -= 2048;
-            s_cur_drawenv.ofs[0] = ox;
-            s_cur_drawenv.ofs[1] = oy;
+        /* An ordering-table node can carry both halves of a draw-area update. */
+        for (uint32_t i = 0; i < len; i++) {
+            uint32_t word = n64_mem_read_u32(p + 4 + i * 4);
+            switch (word >> 24) {
+            case 0xE3: {
+                int right = s_cur_drawenv.clip.x + s_cur_drawenv.clip.w;
+                int bottom = s_cur_drawenv.clip.y + s_cur_drawenv.clip.h;
+                s_cur_drawenv.clip.x = word & 1023;
+                s_cur_drawenv.clip.y = (word >> 10) & 511;
+                s_cur_drawenv.clip.w = right - s_cur_drawenv.clip.x;
+                s_cur_drawenv.clip.h = bottom - s_cur_drawenv.clip.y;
+                s_prim_hist.dr_area++;
+                break;
+            }
+            case 0xE4:
+                s_cur_drawenv.clip.w = (word & 1023) + 1 - s_cur_drawenv.clip.x;
+                s_cur_drawenv.clip.h = ((word >> 10) & 511) + 1 - s_cur_drawenv.clip.y;
+                s_prim_hist.dr_area++;
+                break;
+            case 0xE5: {
+                int ox = word & 2047;
+                int oy = (word >> 11) & 2047;
+                s_cur_drawenv.ofs[0] = ox >= 1024 ? ox - 2048 : ox;
+                s_cur_drawenv.ofs[1] = oy >= 1024 ? oy - 2048 : oy;
+                s_prim_hist.dr_offset++;
+                break;
+            }
+            }
         }
+        if (code == 0xE3 || code == 0xE4)
+            apply_draw_scissor(false);
         return;
     }
 
@@ -895,39 +956,38 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
                 return;
             }
         } else {
-            /* POLY_FT3 / POLY_FT4 */
-            if (!is_quad) s_prim_hist.poly_ft3++;
-            else s_prim_hist.poly_ft4++;
+            /* FT packets store XY/UV pairs. GT packets also store a color before each XY. */
+            int vertex_count = is_quad ? 4 : 3;
+            int vertex_stride = is_gouraud ? 12 : 8;
+            uint32_t words = (vertex_count * vertex_stride + (is_gouraud ? 0 : 4)) / 4;
+            if (len < words) return;
+            if (is_gouraud) {
+                if (is_quad) s_prim_hist.poly_gt4++;
+                else s_prim_hist.poly_gt3++;
+            } else {
+                if (is_quad) s_prim_hist.poly_ft4++;
+                else s_prim_hist.poly_ft3++;
+            }
 
             int16_t x[4], y[4];
             uint8_t u[4], v[4];
-
-            x[0] = (int16_t)n64_mem_read_u16(p + 8) + ofx;
-            y[0] = (int16_t)n64_mem_read_u16(p + 10) + ofy;
-            u[0] = n64_mem_read_u8(p + 12);
-            v[0] = n64_mem_read_u8(p + 13);
-            uint16_t clut = n64_mem_read_u16(p + 14);
-
-            x[1] = (int16_t)n64_mem_read_u16(p + 16) + ofx;
-            y[1] = (int16_t)n64_mem_read_u16(p + 18) + ofy;
-            u[1] = n64_mem_read_u8(p + 20);
-            v[1] = n64_mem_read_u8(p + 21);
-            uint16_t tpage = n64_mem_read_u16(p + 22);
-
-            x[2] = (int16_t)n64_mem_read_u16(p + 24) + ofx;
-            y[2] = (int16_t)n64_mem_read_u16(p + 26) + ofy;
-            u[2] = n64_mem_read_u8(p + 28);
-            v[2] = n64_mem_read_u8(p + 29);
-
-            if (is_quad) {
-                x[3] = (int16_t)n64_mem_read_u16(p + 32) + ofx;
-                y[3] = (int16_t)n64_mem_read_u16(p + 34) + ofy;
-                u[3] = n64_mem_read_u8(p + 36);
-                v[3] = n64_mem_read_u8(p + 37);
-                draw_poly_ft(4, x, y, u, v, tpage, clut, r0, g0, b0, code);
-            } else {
-                draw_poly_ft(3, x, y, u, v, tpage, clut, r0, g0, b0, code);
+            uint8_t colors[4][3] = {{r0, g0, b0}};
+            uint32_t first_xy = p + 8;
+            uint16_t clut = n64_mem_read_u16(first_xy + 6);
+            uint16_t tpage = n64_mem_read_u16(first_xy + vertex_stride + 6);
+            for (int i = 0; i < vertex_count; i++) {
+                uint32_t xy = first_xy + i * vertex_stride;
+                x[i] = (int16_t)n64_mem_read_u16(xy) + ofx;
+                y[i] = (int16_t)n64_mem_read_u16(xy + 2) + ofy;
+                u[i] = n64_mem_read_u8(xy + 4);
+                v[i] = n64_mem_read_u8(xy + 5);
+                if (is_gouraud && i != 0) {
+                    colors[i][0] = n64_mem_read_u8(xy - 4);
+                    colors[i][1] = n64_mem_read_u8(xy - 3);
+                    colors[i][2] = n64_mem_read_u8(xy - 2);
+                }
             }
+            draw_textured_poly(vertex_count, x, y, u, v, tpage, clut, colors, code);
             return;
         }
     }
@@ -941,7 +1001,7 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
         int16_t y0 = (int16_t)n64_mem_read_u16(p + 10) + ofy;
         int16_t w = 0, h = 0;
 
-        uint8_t kind = code & 0xFD;
+        uint8_t kind = code & 0xFC;
         bool tex = (kind == 0x64 || kind == 0x74 || kind == 0x7C);
 
         uint8_t u0 = 0, v0 = 0;
@@ -1058,6 +1118,11 @@ void herc_SetDefDrawEnv(CPUState* cpu) {
            (unsigned long)env_ptr, x, y, w, h);
 
     if (env_ptr) {
+        if (x == 0 && w > 0 && w <= FB_WIDTH && h > 0 && h <= FB_HEIGHT &&
+            (y == 0 || y == h)) {
+            s_draw_buffers[0] = (HercRect){0, 0, w, h};
+            s_draw_buffers[1] = (HercRect){0, h, w, h};
+        }
         n64_mem_write_u16(env_ptr + 0x00, (uint16_t)x);
         n64_mem_write_u16(env_ptr + 0x02, (uint16_t)y);
         n64_mem_write_u16(env_ptr + 0x04, (uint16_t)w);
@@ -1131,7 +1196,7 @@ void herc_PutDrawEnv(CPUState* cpu) {
             s_rdpq_attached = false;
         }
         s_draw_buf_idx = new_target;
-        apply_scissor_and_bg();
+        apply_draw_scissor(true);
 
         HLOG("[PSYQ] PutDrawEnv(0x%08lX) target=buf%d clip=[%d,%d,%d,%d] ofs=[%d,%d] tpage=0x%04X isbg=%d rgb=[%u,%u,%u]\n",
                (unsigned long)env_ptr, s_draw_buf_idx,
@@ -1166,21 +1231,57 @@ void herc_PutDispEnv(CPUState* cpu) {
 }
 
 void herc_SetDrawArea(CPUState* cpu) {
-    uint32_t env_ptr = cpu->gpr[4];
-    uint32_t rect_ptr = cpu->gpr[5];
-    if (env_ptr && rect_ptr) {
-        uint16_t x = n64_mem_read_u16(rect_ptr + 0);
-        uint16_t y = n64_mem_read_u16(rect_ptr + 2);
-        uint16_t w = n64_mem_read_u16(rect_ptr + 4);
-        uint16_t h = n64_mem_read_u16(rect_ptr + 6);
-        n64_mem_write_u16(env_ptr + 0x00, x);
-        n64_mem_write_u16(env_ptr + 0x02, y);
-        n64_mem_write_u16(env_ptr + 0x04, w);
-        n64_mem_write_u16(env_ptr + 0x06, h);
-        HLOG("[PSYQ] SetDrawArea(0x%08lX, rect=[%d,%d,%d,%d])\n",
-               (unsigned long)env_ptr, x, y, w, h);
+    uint32_t packet = cpu->gpr[4];
+    uint32_t rect = cpu->gpr[5];
+    if (packet && rect) {
+        int x = (int16_t)n64_mem_read_u16(rect);
+        int y = (int16_t)n64_mem_read_u16(rect + 2);
+        int w = (int16_t)n64_mem_read_u16(rect + 4);
+        int h = (int16_t)n64_mem_read_u16(rect + 6);
+        uint32_t top_left = ((uint32_t)x & 1023u) | (((uint32_t)y & 511u) << 10);
+        uint32_t bottom_right = ((uint32_t)(x + w - 1) & 1023u) |
+                                (((uint32_t)(y + h - 1) & 511u) << 10);
+        n64_mem_write_u8(packet + 3, 2);
+        n64_mem_write_u32(packet + 4, 0xE3000000u | top_left);
+        n64_mem_write_u32(packet + 8, 0xE4000000u | bottom_right);
     }
-    cpu->gpr[2] = env_ptr;
+}
+
+void herc_SetDrawMode(CPUState* cpu) {
+    uint32_t packet = cpu->gpr[4];
+    if (!packet) return;
+
+    uint32_t tpage = cpu->gpr[7] & 0x9FFu;
+    uint32_t draw_mode = 0xE1000000u | tpage;
+    if (cpu->gpr[5]) draw_mode |= 0x400u; /* drawing to display area */
+    if (cpu->gpr[6]) draw_mode |= 0x200u; /* dithering */
+    uint32_t window_rect = n64_mem_read_u32(cpu->gpr[29] + 16);
+    uint32_t texture_window = 0;
+    if (window_rect) {
+        uint32_t x = n64_mem_read_u8(window_rect + 0) >> 3;
+        uint32_t y = n64_mem_read_u8(window_rect + 2) >> 3;
+        uint32_t w = (-n64_mem_read_u16(window_rect + 4) & 255) >> 3;
+        uint32_t h = (-n64_mem_read_u16(window_rect + 6) & 255) >> 3;
+        texture_window = 0xE2000000u | (y << 15) | (x << 10) | (h << 5) | w;
+    }
+    n64_mem_write_u8(packet + 3, 2);
+    n64_mem_write_u32(packet + 4, draw_mode);
+    n64_mem_write_u32(packet + 8, texture_window);
+}
+
+void herc_SetDrawMove(CPUState* cpu) {
+    uint32_t packet = cpu->gpr[4];
+    uint32_t source = cpu->gpr[5];
+    if (!packet || !source) return;
+
+    uint32_t size = n64_mem_read_u32(source + 4);
+    uint32_t destination = (cpu->gpr[7] << 16) | (cpu->gpr[6] & 0xFFFFu);
+    n64_mem_write_u8(packet + 3, (size & 0xFFFFu) && (size >> 16) ? 5 : 0);
+    n64_mem_write_u32(packet + 4, 0x01000000u);
+    n64_mem_write_u32(packet + 8, 0x80000000u);
+    n64_mem_write_u32(packet + 12, n64_mem_read_u32(source));
+    n64_mem_write_u32(packet + 16, destination);
+    n64_mem_write_u32(packet + 20, size);
 }
 
 void herc_SetGraphDebug(CPUState* cpu) {
@@ -1267,42 +1368,30 @@ void herc_StoreImage(CPUState* cpu) {
     cpu->gpr[2] = 0;
 }
 
-void herc_MoveImage(CPUState* cpu) {
-    uint32_t rect_ptr = cpu->gpr[4];
-    int16_t dst_x = (int16_t)cpu->gpr[5];
-    int16_t dst_y = (int16_t)cpu->gpr[6];
-
-    if (rect_ptr) {
-        int16_t rx = (int16_t)n64_mem_read_u16(rect_ptr + 0);
-        int16_t ry = (int16_t)n64_mem_read_u16(rect_ptr + 2);
-        int16_t rw = (int16_t)n64_mem_read_u16(rect_ptr + 4);
-        int16_t rh = (int16_t)n64_mem_read_u16(rect_ptr + 6);
-
-        HLOG("[PSYQ] MoveImage(from=[%d,%d,%d,%d] to=[%d,%d])\n", rx, ry, rw, rh, dst_x, dst_y);
-
-        if (dst_y < ry || (dst_y == ry && dst_x <= rx)) {
-            for (int y = 0; y < rh; y++) {
-                int sy = (ry + y) & 511;
-                int dy = (dst_y + y) & 511;
-                for (int x = 0; x < rw; x++) {
-                    int sx = (rx + x) & 1023;
-                    int dx = (dst_x + x) & 1023;
-                    s_vram[dy * 1024 + dx] = s_vram[sy * 1024 + sx];
-                }
-            }
-        } else {
-            for (int y = rh - 1; y >= 0; y--) {
-                int sy = (ry + y) & 511;
-                int dy = (dst_y + y) & 511;
-                for (int x = rw - 1; x >= 0; x--) {
-                    int sx = (rx + x) & 1023;
-                    int dx = (dst_x + x) & 1023;
-                    s_vram[dy * 1024 + dx] = s_vram[sy * 1024 + sx];
-                }
-            }
+static void move_image(int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t dst_x, int16_t dst_y) {
+    HLOG("[PSYQ] MoveImage(from=[%d,%d,%d,%d] to=[%d,%d])\n", rx, ry, rw, rh, dst_x, dst_y);
+    bool reverse = dst_y > ry || (dst_y == ry && dst_x > rx);
+    int step = reverse ? -1 : 1;
+    int first_row = reverse ? rh - 1 : 0;
+    int first_column = reverse ? rw - 1 : 0;
+    for (int row = 0, y = first_row; row < rh; row++, y += step) {
+        int sy = (ry + y) & 511;
+        int dy = (dst_y + y) & 511;
+        for (int column = 0, x = first_column; column < rw; column++, x += step) {
+            int sx = (rx + x) & 1023;
+            int dx = (dst_x + x) & 1023;
+            s_vram[dy * 1024 + dx] = s_vram[sy * 1024 + sx];
         }
-        tex_cache_invalidate_rect(rx, ry, rw, rh);
-        tex_cache_invalidate_rect(dst_x, dst_y, rw, rh);
+    }
+    tex_cache_invalidate_rect(dst_x, dst_y, rw, rh);
+}
+
+void herc_MoveImage(CPUState* cpu) {
+    uint32_t rect = cpu->gpr[4];
+    if (rect) {
+        move_image(n64_mem_read_u16(rect + 0), n64_mem_read_u16(rect + 2),
+                   n64_mem_read_u16(rect + 4), n64_mem_read_u16(rect + 6),
+                   cpu->gpr[5], cpu->gpr[6]);
     }
     cpu->gpr[2] = 0;
 }
@@ -1319,30 +1408,16 @@ static void do_clear_image(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t r
     tex_cache_invalidate_rect(x, y, w, h);
 
     init_framebuffers_if_needed();
-    /* RDP fill rectangle for Buffer 0 (y in 0..255) */
-    if (y < 256 && (y + h) > 0 && x < FB_WIDTH && (x + w) > 0) {
+    for (int i = 0; i < 2; i++) {
+        const HercRect *buffer = &s_draw_buffers[i];
         int bx0 = x < 0 ? 0 : x;
-        int by0 = y < 0 ? 0 : y;
-        int bx1 = (x + w) > FB_WIDTH ? FB_WIDTH : (x + w);
-        int by1 = (y + h) > 256 ? 256 : (y + h);
+        int by0 = y < buffer->y ? 0 : y - buffer->y;
+        int bx1 = (x + w) > buffer->w ? buffer->w : (x + w);
+        int by1 = (y + h) - buffer->y;
+        if (by1 > buffer->h) by1 = buffer->h;
         if (bx1 > bx0 && by1 > by0) {
             if (s_rdpq_attached) { rdpq_detach(); s_rdpq_attached = false; }
-            rdpq_attach(&s_ps1_fb[s_log2phys[0]], NULL);
-            rdpq_set_scissor(bx0, by0, bx1, by1);
-            rdpq_set_mode_fill(RGBA32(r, g, b, 255));
-            rdpq_fill_rectangle(bx0, by0, bx1, by1);
-            rdpq_detach();
-        }
-    }
-    /* RDP fill rectangle for Buffer 1 (y in 256..511) */
-    if ((y + h) > 256 && y < 512 && x < FB_WIDTH && (x + w) > 0) {
-        int bx0 = x < 0 ? 0 : x;
-        int by0 = (y < 256 ? 256 : y) - 256;
-        int bx1 = (x + w) > FB_WIDTH ? FB_WIDTH : (x + w);
-        int by1 = ((y + h) > 512 ? 512 : (y + h)) - 256;
-        if (bx1 > bx0 && by1 > by0) {
-            if (s_rdpq_attached) { rdpq_detach(); s_rdpq_attached = false; }
-            rdpq_attach(&s_ps1_fb[s_log2phys[1]], NULL);
+            rdpq_attach(&s_ps1_fb[s_log2phys[i]], NULL);
             rdpq_set_scissor(bx0, by0, bx1, by1);
             rdpq_set_mode_fill(RGBA32(r, g, b, 255));
             rdpq_fill_rectangle(bx0, by0, bx1, by1);

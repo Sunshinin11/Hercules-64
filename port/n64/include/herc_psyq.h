@@ -568,7 +568,7 @@ void herc_SetDefDrawEnv(CPUState* cpu);
 /* Library: LIBGPU */
 void herc_SetDispMask(CPUState* cpu);
 
-/* Original signature: struct DRAWENV *SetDrawArea(struct DRAWENV *env, struct RECT *r) */
+/* Original signature: void SetDrawArea(struct DR_AREA *packet, struct RECT *r) */
 /* Library: LIBGPU */
 void herc_SetDrawArea(CPUState* cpu);
 

@@ -22,8 +22,7 @@ void n64_notify_mem_write(uint32_t dst, uint32_t len) {
     if (dst < 0x80080000u && end > 0x80038350u) {
         s_engine_region_dirty = true;
     }
-    /* Overlay region: 0x800684a0 .. 0x80084000 */
-    if (dst < 0x80084000u && end > 0x800684a0u) {
+    if (dst < 0x80084000u && end > HERC_ENGINE3_LEVEL_BASE) {
         s_overlay_region_dirty = true;
     }
 }
@@ -49,6 +48,7 @@ void n64_check_dirty_images(uint32_t pc) {
         if (matched) {
             if (g_n64_engine != matched->engine_id) {
                 g_n64_engine = matched->engine_id;
+                g_n64_level = 0;
                 n64_dispatch_cache_clear();
                 HLOG("[IMAGE SWITCH] Engine matched by signature: %s (engine=%lu) at PC=0x%08lX\n",
                        matched->name, (unsigned long)matched->engine_id, (unsigned long)pc);
@@ -61,21 +61,21 @@ void n64_check_dirty_images(uint32_t pc) {
         }
     }
 
-    if (s_overlay_region_dirty && pc >= 0x800684a0u && pc < 0x80084000u) {
+    uint32_t overlay_base = g_n64_engine == 1 ? HERC_ENGINE1_LEVEL_BASE : HERC_ENGINE3_LEVEL_BASE;
+    if (s_overlay_region_dirty && g_n64_engine >= 1 && g_n64_engine <= 2 &&
+        pc >= overlay_base && pc < 0x80084000u) {
         const ImageSignature* matched = NULL;
         for (int i = 0; i < NUM_OVERLAY_SIGNATURES; i++) {
             const ImageSignature* sig = &k_overlay_signatures[i];
-            uint32_t base = sig->vram_base;
-            uint32_t w0 = n64_mem_read_u32(base + 0);
-            uint32_t w1 = n64_mem_read_u32(base + 4);
-            uint32_t w2 = n64_mem_read_u32(base + 8);
-            uint32_t w3 = n64_mem_read_u32(base + 12);
-            if (sig->word0 == w0 && sig->word1 == w1 && sig->word2 == w2 && sig->word3 == w3) {
-                uint32_t mid_w = n64_mem_read_u32(base + sig->mid_offset);
-                if (mid_w == sig->mid_word) {
-                    matched = sig;
-                    break;
-                }
+            if (sig->vram_base != overlay_base) continue;
+            if (sig->word0 != n64_mem_read_u32(overlay_base) ||
+                sig->word1 != n64_mem_read_u32(overlay_base + 4)) continue;
+            if (sig->header_words == 4 &&
+                (sig->word2 != n64_mem_read_u32(overlay_base + 8) ||
+                 sig->word3 != n64_mem_read_u32(overlay_base + 12))) continue;
+            if (sig->mid_word == n64_mem_read_u32(overlay_base + sig->mid_offset)) {
+                matched = sig;
+                break;
             }
         }
         if (matched) {
@@ -85,7 +85,7 @@ void n64_check_dirty_images(uint32_t pc) {
             HLOG("[IMAGE SWITCH] Level overlay matched by signature: %s (level=%lu) at PC=0x%08lX\n",
                    matched->name, (unsigned long)matched->level_id, (unsigned long)pc);
         } else {
-            HLOG("FATAL [IMAGE TRAP]: No signature match for level overlay! PC=0x%08lX\n", (unsigned long)pc);
+            HERR("FATAL [IMAGE TRAP]: No signature match for level overlay! PC=0x%08lX\n", (unsigned long)pc);
             n64_trap_bad_pc(pc);
         }
     }

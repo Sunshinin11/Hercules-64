@@ -163,7 +163,7 @@ static void vi_handler(void) {
     { extern uint32_t g_herc_diag_on; extern volatile uint32_t g_herc_pcring[32], g_herc_pcring_i;
       if (g_herc_diag_on && (s_vbl_count % 240) == 0) { debugf("[RING i=%lu]", (unsigned long)g_herc_pcring_i); for (int k = 16; k >= 1; k--) debugf(" %08lX", (unsigned long)g_herc_pcring[(g_herc_pcring_i - k) & 31]); debugf("\n");
         { extern volatile int g_herc_stage; debugf("[STAGE %d]\n", g_herc_stage); }
-        extern CPUState* g_current_cpu; if (g_current_cpu) debugf("[HEAP] a0=%08lX a1=%08lX a2=%08lX a3=%08lX t0=%08lX | 35F98=%08lX 35FA8=%08lX 35FB8=%08lX 35FBC=%08lX 35FC4=%08lX | [a1]=%08lX\n", (unsigned long)g_current_cpu->gpr[4], (unsigned long)g_current_cpu->gpr[5], (unsigned long)g_current_cpu->gpr[6], (unsigned long)g_current_cpu->gpr[7], (unsigned long)g_current_cpu->gpr[8], (unsigned long)n64_mem_read_u32(0x80035F98), (unsigned long)n64_mem_read_u32(0x80035FA8), (unsigned long)n64_mem_read_u32(0x80035FB8), (unsigned long)n64_mem_read_u32(0x80035FBC), (unsigned long)n64_mem_read_u32(0x80035FC4), (unsigned long)n64_mem_read_u32(g_current_cpu->gpr[5])); } }
+        extern CPUState* g_current_cpu; if (g_current_cpu) debugf("[HEAP] a0=%08lX a1=%08lX a2=%08lX a3=%08lX t0=%08lX | 35F98=%08lX 35FA8=%08lX 35FB8=%08lX 35FBC=%08lX 35FC4=%08lX\n", (unsigned long)g_current_cpu->gpr[4], (unsigned long)g_current_cpu->gpr[5], (unsigned long)g_current_cpu->gpr[6], (unsigned long)g_current_cpu->gpr[7], (unsigned long)g_current_cpu->gpr[8], (unsigned long)n64_mem_read_u32(0x80035F98), (unsigned long)n64_mem_read_u32(0x80035FA8), (unsigned long)n64_mem_read_u32(0x80035FB8), (unsigned long)n64_mem_read_u32(0x80035FBC), (unsigned long)n64_mem_read_u32(0x80035FC4)); } }
 #endif
 }
 

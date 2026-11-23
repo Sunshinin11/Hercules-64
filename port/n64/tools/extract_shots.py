@@ -3,8 +3,6 @@
 Uso: extract_shots.py <log> <pasta_saida>"""
 import re, struct, sys, zlib, os
 
-W, H = 320, 256
-
 def png(path, w, h, rgb):
     def chunk(t, d):
         c = struct.pack('>I', len(d)) + t + d
@@ -19,15 +17,19 @@ def main():
     os.makedirs(out, exist_ok=True)
     text = open(log, 'r', errors='ignore').read()
     n = 0
-    for m in re.finditer(r'\[SHOT_START:(\d+):\d+x\d+\](.*?)\[SHOT_END:\1\]', text, re.S):
+    for m in re.finditer(r'\[SHOT_START:(\d+):(\d+)x(\d+)\](.*?)\[SHOT_END:\1\]', text, re.S):
+        w, h = int(m.group(2)), int(m.group(3))
         rgb = bytearray()
-        for run, val in re.findall(r'(\d+)\*([0-9A-Fa-f]{4})', m.group(2)):
+        payload = re.sub(r'\s+', '', m.group(4))
+        for run, val in re.findall(r'(\d+)\*([0-9A-Fa-f]{4})', payload):
             v = int(val, 16)
             px = bytes((((v >> 11) & 31) * 255 // 31, ((v >> 6) & 31) * 255 // 31, ((v >> 1) & 31) * 255 // 31))
             rgb += px * int(run)
-        rgb = bytes(rgb[:W * H * 3]).ljust(W * H * 3, b'\0')
+        if len(rgb) != w * h * 3:
+            print('quadro %s incompleto, ignorado' % m.group(1), file=sys.stderr)
+            continue
         p = os.path.join(out, 'quadro_%s.png' % m.group(1))
-        png(p, W, H, rgb); n += 1
+        png(p, w, h, rgb); n += 1
         print(p)
     print('%d captura(s)' % n)
 

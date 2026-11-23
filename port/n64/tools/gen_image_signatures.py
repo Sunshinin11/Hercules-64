@@ -1,12 +1,13 @@
 import os
 import sys
 import struct
-import yaml
+import json
 from pathlib import Path
 
 BASE_DIR = Path(__file__).resolve().parent.parent.parent
 DISC_BIN = BASE_DIR / "versions" / "SCES-00891" / "disc" / "Disney's Action Game featuring Hercules (Europe).bin"
 FILELIST = BASE_DIR.parent / "decomp" / "filelist.txt"
+MANIFEST = BASE_DIR / "versions" / "SCES-00891" / "aot" / "overlays.json"
 OUTPUT_H = BASE_DIR / "n64" / "include" / "image_signatures.h"
 
 RAW = 2352
@@ -44,13 +45,16 @@ def main():
         mid_w = struct.unpack('<I', data[mid_off:mid_off+4])[0]
         engine_entries.append((name, eid, 0, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr))
 
+    manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
+    load_addresses = {
+        name: int(image["load_addr"], 16)
+        for image in manifest["images"] if "load_addr" in image
+        for name in image["files"]
+    }
     overlay_entries = []
     for i in range(1, 12):
         fname = f"OV/OV{i}."
-        yaml_path = BASE_DIR.parent / "decomp" / f"ov{i}.yaml"
-        with open(yaml_path) as yf:
-            y = yaml.safe_load(yf)
-            vram = y['segments'][0]['vram']
+        vram = load_addresses[fname]
         data = read_file(fname)
         sz = len(data)
         w0 = struct.unpack('<I', data[:4])[0] if sz >= 4 else 0
@@ -59,7 +63,7 @@ def main():
         w3 = struct.unpack('<I', data[12:16])[0] if sz >= 16 else 0
         mid_off = min(sz - 4, 0x100) if sz >= 4 else 0
         mid_w = struct.unpack('<I', data[mid_off:mid_off+4])[0] if sz >= 4 else 0
-        overlay_entries.append((f"OV{i}", 0, i, vram, w0, w1, w2, w3, mid_off, mid_w, 0, 0))
+        overlay_entries.append((f"OV{i}", 0, i, vram, w0, w1, w2, w3, mid_off, mid_w, 0, 0, min(sz // 4, 4)))
 
     out_lines = [
         "/* Auto-generated image signatures and entry table for N64 dynamic image switching */",
@@ -82,21 +86,25 @@ def main():
         "    uint32_t mid_word;",
         "    uint32_t gp;",
         "    uint32_t main_entry;",
+        "    uint32_t header_words;",
         "} ImageSignature;",
+        "",
+        f'#define HERC_ENGINE1_LEVEL_BASE 0x{load_addresses["OV/OV1."]:08x}u',
+        f'#define HERC_ENGINE3_LEVEL_BASE 0x{load_addresses["OV/OV2."]:08x}u',
         "",
         f"#define NUM_ENGINE_SIGNATURES {len(engine_entries)}",
         "static const ImageSignature k_engine_signatures[NUM_ENGINE_SIGNATURES] = {",
     ]
 
     for name, eid, lid, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr in engine_entries:
-        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u }},')
+        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u, 4u }},')
     out_lines.append("};")
     out_lines.append("")
 
     out_lines.append(f"#define NUM_OVERLAY_SIGNATURES {len(overlay_entries)}")
     out_lines.append("static const ImageSignature k_overlay_signatures[NUM_OVERLAY_SIGNATURES] = {")
-    for name, eid, lid, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr in overlay_entries:
-        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u }},')
+    for name, eid, lid, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr, header_words in overlay_entries:
+        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u, {header_words}u }},')
     out_lines.append("};")
     out_lines.append("")
     out_lines.append("#endif /* IMAGE_SIGNATURES_H */")

@@ -3404,21 +3404,12 @@ name = "stup0"
 address = "0x800383F8"
 image = "ENGINE1"
 library = "2MBYTE.OBJ"
-size = 120
+size = 28
 is_caller_target = false
 
 [[function]]
-name = "ScaleMatrix"
-address = "0x80068ABC"
-image = "ENGINE1"
-library = "LIBGTE"
-size = 304
-is_caller_target = true
-callers = ["ENGINE1", "ENGINE3", "TITLE"]
-
-[[function]]
 name = "SetGeomOffset"
-address = "0x80068BEC"
+address = "0x80068C00"
 image = "ENGINE1"
 library = "LIBGTE"
 size = 32
@@ -3427,28 +3418,10 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SetGeomScreen"
-address = "0x80068C0C"
+address = "0x80068C20"
 image = "ENGINE1"
 library = "LIBGTE"
 size = 16
-is_caller_target = true
-callers = ["ENGINE1", "ENGINE3", "TITLE"]
-
-[[function]]
-name = "RotMatrix"
-address = "0x80068C1C"
-image = "ENGINE1"
-library = "LIBGTE"
-size = 656
-is_caller_target = true
-callers = ["ENGINE1"]
-
-[[function]]
-name = "RotMatrixYXZ"
-address = "0x80068EAC"
-image = "ENGINE1"
-library = "LIBGTE"
-size = 676
 is_caller_target = true
 callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
@@ -3457,13 +3430,13 @@ name = "_patch_gte"
 address = "0x80069150"
 image = "ENGINE1"
 library = "LIBGTE"
-size = 140
+size = 160
 is_caller_target = true
 callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "CdDiskReady"
-address = "0x800691DC"
+address = "0x800691F0"
 image = "ENGINE1"
 library = "LIBCD"
 size = 284
@@ -3472,7 +3445,7 @@ callers = ["ENGINE1", "ENGINE3"]
 
 [[function]]
 name = "CdGetDiskType"
-address = "0x800692F8"
+address = "0x8006930C"
 image = "ENGINE1"
 library = "LIBCD"
 size = 368
@@ -3480,7 +3453,7 @@ is_caller_target = false
 
 [[function]]
 name = "SpuRGetAllKeysStatus"
-address = "0x80069468"
+address = "0x8006947C"
 image = "ENGINE1"
 library = "LIBSPU"
 size = 208
@@ -3488,7 +3461,7 @@ is_caller_target = false
 
 [[function]]
 name = "SpuGetAllKeysStatus"
-address = "0x80069538"
+address = "0x8006954C"
 image = "ENGINE1"
 library = "LIBSPU"
 size = 136
@@ -3497,7 +3470,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SpuGetVoiceStartAddr"
-address = "0x800695C0"
+address = "0x800695D4"
 image = "ENGINE1"
 library = "LIBSPU"
 size = 44
@@ -3506,7 +3479,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtKeyOn"
-address = "0x800695EC"
+address = "0x80069600"
 image = "ENGINE1"
 library = "LIBSND"
 size = 924
@@ -3515,7 +3488,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtKeyOff"
-address = "0x80069988"
+address = "0x8006999C"
 image = "ENGINE1"
 library = "LIBSND"
 size = 280
@@ -3523,7 +3496,7 @@ is_caller_target = false
 
 [[function]]
 name = "SsUtGetDetVVol"
-address = "0x80069AA0"
+address = "0x80069AB4"
 image = "ENGINE1"
 library = "LIBSND"
 size = 88
@@ -3532,7 +3505,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtSetDetVVol"
-address = "0x80069AF8"
+address = "0x80069B0C"
 image = "ENGINE1"
 library = "LIBSND"
 size = 108
@@ -3541,7 +3514,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtGetVVol"
-address = "0x80069B64"
+address = "0x80069B78"
 image = "ENGINE1"
 library = "LIBSND"
 size = 140
@@ -3549,7 +3522,7 @@ is_caller_target = false
 
 [[function]]
 name = "SsUtSetVVol"
-address = "0x80069BF0"
+address = "0x80069C04"
 image = "ENGINE1"
 library = "LIBSND"
 size = 140
@@ -3557,7 +3530,7 @@ is_caller_target = false
 
 [[function]]
 name = "strncmp"
-address = "0x80069C7C"
+address = "0x80069C90"
 image = "ENGINE1"
 library = "LIBC"
 size = 36
@@ -3593,21 +3566,12 @@ name = "stup0"
 address = "0x800383F8"
 image = "ENGINE3"
 library = "2MBYTE.OBJ"
-size = 120
+size = 28
 is_caller_target = false
 
 [[function]]
-name = "ScaleMatrix"
-address = "0x8005FA94"
-image = "ENGINE3"
-library = "LIBGTE"
-size = 304
-is_caller_target = true
-callers = ["ENGINE1", "ENGINE3", "TITLE"]
-
-[[function]]
 name = "SetGeomOffset"
-address = "0x8005FBC4"
+address = "0x8005FBD8"
 image = "ENGINE3"
 library = "LIBGTE"
 size = 32
@@ -3616,19 +3580,10 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SetGeomScreen"
-address = "0x8005FBE4"
+address = "0x8005FBF8"
 image = "ENGINE3"
 library = "LIBGTE"
 size = 16
-is_caller_target = true
-callers = ["ENGINE1", "ENGINE3", "TITLE"]
-
-[[function]]
-name = "RotMatrixYXZ"
-address = "0x8005FBF4"
-image = "ENGINE3"
-library = "LIBGTE"
-size = 676
 is_caller_target = true
 callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
@@ -3637,13 +3592,13 @@ name = "_patch_gte"
 address = "0x8005FE98"
 image = "ENGINE3"
 library = "LIBGTE"
-size = 140
+size = 160
 is_caller_target = true
 callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "CdDiskReady"
-address = "0x8005FF24"
+address = "0x8005FF38"
 image = "ENGINE3"
 library = "LIBCD"
 size = 284
@@ -3652,7 +3607,7 @@ callers = ["ENGINE1", "ENGINE3"]
 
 [[function]]
 name = "CdGetDiskType"
-address = "0x80060040"
+address = "0x80060054"
 image = "ENGINE3"
 library = "LIBCD"
 size = 368
@@ -3660,7 +3615,7 @@ is_caller_target = false
 
 [[function]]
 name = "SpuRGetAllKeysStatus"
-address = "0x800601B0"
+address = "0x800601C4"
 image = "ENGINE3"
 library = "LIBSPU"
 size = 208
@@ -3668,7 +3623,7 @@ is_caller_target = false
 
 [[function]]
 name = "SpuGetAllKeysStatus"
-address = "0x80060280"
+address = "0x80060294"
 image = "ENGINE3"
 library = "LIBSPU"
 size = 136
@@ -3677,7 +3632,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SpuGetVoiceStartAddr"
-address = "0x80060308"
+address = "0x8006031C"
 image = "ENGINE3"
 library = "LIBSPU"
 size = 44
@@ -3686,7 +3641,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtKeyOn"
-address = "0x80060334"
+address = "0x80060348"
 image = "ENGINE3"
 library = "LIBSND"
 size = 924
@@ -3695,7 +3650,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtKeyOff"
-address = "0x800606D0"
+address = "0x800606E4"
 image = "ENGINE3"
 library = "LIBSND"
 size = 280
@@ -3703,7 +3658,7 @@ is_caller_target = false
 
 [[function]]
 name = "SsUtGetDetVVol"
-address = "0x800607E8"
+address = "0x800607FC"
 image = "ENGINE3"
 library = "LIBSND"
 size = 88
@@ -3712,7 +3667,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtSetDetVVol"
-address = "0x80060840"
+address = "0x80060854"
 image = "ENGINE3"
 library = "LIBSND"
 size = 108
@@ -3721,7 +3676,7 @@ callers = ["ENGINE1", "ENGINE3", "TITLE"]
 
 [[function]]
 name = "SsUtGetVVol"
-address = "0x800608AC"
+address = "0x800608C0"
 image = "ENGINE3"
 library = "LIBSND"
 size = 140
@@ -3729,7 +3684,7 @@ is_caller_target = false
 
 [[function]]
 name = "SsUtSetVVol"
-address = "0x80060938"
+address = "0x8006094C"
 image = "ENGINE3"
 library = "LIBSND"
 size = 140
@@ -3737,7 +3692,7 @@ is_caller_target = false
 
 [[function]]
 name = "strncmp"
-address = "0x800609C4"
+address = "0x800609D8"
 image = "ENGINE3"
 library = "LIBC"
 size = 16
@@ -3745,7 +3700,7 @@ is_caller_target = false
 
 [[function]]
 name = "__adddf3"
-address = "0x800609D4"
+address = "0x800609E8"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 896
@@ -3754,7 +3709,7 @@ callers = ["OV2"]
 
 [[function]]
 name = "_add_mant_d"
-address = "0x80060D54"
+address = "0x80060D68"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 176
@@ -3762,7 +3717,7 @@ is_caller_target = false
 
 [[function]]
 name = "_dbl_shift"
-address = "0x80060E04"
+address = "0x80060E18"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 200
@@ -3770,7 +3725,7 @@ is_caller_target = false
 
 [[function]]
 name = "__fixdfsi"
-address = "0x80060ECC"
+address = "0x80060EE0"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 256
@@ -3779,7 +3734,7 @@ callers = ["OV2"]
 
 [[function]]
 name = "__floatsidf"
-address = "0x80060FCC"
+address = "0x80060FE0"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 260
@@ -3788,7 +3743,7 @@ callers = ["OV2"]
 
 [[function]]
 name = "_dbl_shift_us"
-address = "0x800610D0"
+address = "0x800610E4"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 200
@@ -3796,7 +3751,7 @@ is_caller_target = false
 
 [[function]]
 name = "_mainasu"
-address = "0x80061198"
+address = "0x800611AC"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 116
@@ -3804,7 +3759,7 @@ is_caller_target = false
 
 [[function]]
 name = "__muldf3"
-address = "0x8006120C"
+address = "0x80061220"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 788
@@ -3813,7 +3768,7 @@ callers = ["OV2"]
 
 [[function]]
 name = "_mul_mant_d"
-address = "0x80061520"
+address = "0x80061534"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 240
@@ -3821,7 +3776,7 @@ is_caller_target = false
 
 [[function]]
 name = "_err_math"
-address = "0x80061610"
+address = "0x80061624"
 image = "ENGINE3"
 library = "LIBMATH"
 size = 112

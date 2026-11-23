@@ -69,10 +69,11 @@ def get_lib_title(addr, name):
     if addr < 0x80064BC8: return 'LIBPRESS'
     return 'LIBCARD'
 
+# In ENGINE1 and ENGINE3, the game main starts at 0x80038414 after stup0 and its padding.
 images = [
     ('SCES_008.91', 'symbol_addrs.main.txt', [(0x80013708, 0x800271FC)], get_lib_main),
-    ('ENGINE1', 'symbol_addrs.engine1.txt', [(0x80038350, 0x80038470), (0x80068ABC, 0x80069CA0)], get_lib_e1),
-    ('ENGINE3', 'symbol_addrs.engine3.txt', [(0x80038350, 0x80038470), (0x8005FA94, 0x80061680)], get_lib_e3),
+    ('ENGINE1', 'symbol_addrs.engine1.txt', [(0x80038350, 0x80038414), (0x80068ABC, 0x80069CA0)], get_lib_e1),
+    ('ENGINE3', 'symbol_addrs.engine3.txt', [(0x80038350, 0x80038414), (0x8005FA94, 0x80061680)], get_lib_e3),
     ('TITLE', 'symbol_addrs.title.txt', [(0x80038350, 0x80038470), (0x8006237C, 0x80064C80)], get_lib_title),
 ]
 
@@ -119,6 +120,19 @@ for img_name, sym_file, blocks, lib_fn in images:
         is_usage_target = clean_name in psyq_usage
         lib = lib_fn(addr, name)
         callers = psyq_usage[clean_name][1] if is_usage_target else []
+
+        # The SCES-00891 engines move the German library entry points by
+        # 20 bytes, except for _patch_gte, which uses preexisting padding.
+        if img_name in ("ENGINE1", "ENGINE3") and lib != "2MBYTE.OBJ":
+            # Keep the guest matrix routines in the recompilation.
+            if clean_name in ("ScaleMatrix", "RotMatrix", "RotMatrixYXZ"):
+                continue
+            if clean_name == "_patch_gte":
+                sz += 0x14
+            else:
+                addr += 0x14
+                if clean_name == "RotMatrixYXZ":
+                    sz -= 0x14
         
         all_entries.append({
             'name': clean_name,
