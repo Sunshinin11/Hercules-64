@@ -1,0 +1,206 @@
+#include <stdio.h>
+#include <libdragon.h>
+#include "n64_rt.h"
+#include "image_signatures.h"
+
+CPUState* g_current_cpu = NULL;
+
+typedef struct {
+    uint32_t tag; /* pc + 1 (0: empty) */
+    uint8_t is_overlay;
+} DispatchSlot;
+
+#define DISPATCH_CACHE_SLOTS 4096
+static DispatchSlot s_dispatch_cache[DISPATCH_CACHE_SLOTS];
+
+static bool s_engine_region_dirty = false;
+static bool s_overlay_region_dirty = false;
+
+void n64_notify_mem_write(uint32_t dst, uint32_t len) {
+    uint32_t end = dst + len;
+    /* Engine region: 0x80038350 .. 0x80080000 */
+    if (dst < 0x80080000u && end > 0x80038350u) {
+        s_engine_region_dirty = true;
+    }
+    /* Overlay region: 0x800684a0 .. 0x80084000 */
+    if (dst < 0x80084000u && end > 0x800684a0u) {
+        s_overlay_region_dirty = true;
+    }
+}
+
+void n64_check_dirty_images(uint32_t pc) {
+    if (s_engine_region_dirty && pc >= 0x80038350u && pc < 0x80080000u) {
+        uint32_t base = 0x80038350u;
+        uint32_t w0 = n64_mem_read_u32(base + 0);
+        uint32_t w1 = n64_mem_read_u32(base + 4);
+        uint32_t w2 = n64_mem_read_u32(base + 8);
+        uint32_t w3 = n64_mem_read_u32(base + 12);
+        const ImageSignature* matched = NULL;
+        for (int i = 0; i < NUM_ENGINE_SIGNATURES; i++) {
+            const ImageSignature* sig = &k_engine_signatures[i];
+            if (sig->word0 == w0 && sig->word2 == w2 && sig->word3 == w3) {
+                uint32_t mid_w = n64_mem_read_u32(base + sig->mid_offset);
+                if (mid_w == sig->mid_word) {
+                    matched = sig;
+                    break;
+                }
+            }
+        }
+        if (matched) {
+            if (g_n64_engine != matched->engine_id) {
+                g_n64_engine = matched->engine_id;
+                n64_dispatch_cache_clear();
+                HLOG("[IMAGE SWITCH] Engine matched by signature: %s (engine=%lu) at PC=0x%08lX\n",
+                       matched->name, (unsigned long)matched->engine_id, (unsigned long)pc);
+            }
+            s_engine_region_dirty = false;
+        } else {
+            HLOG("FATAL [IMAGE TRAP]: No signature match for engine at 0x80038350! PC=0x%08lX w0=0x%08lX w1=0x%08lX w2=0x%08lX w3=0x%08lX\n",
+                   (unsigned long)pc, (unsigned long)w0, (unsigned long)w1, (unsigned long)w2, (unsigned long)w3);
+            n64_trap_bad_pc(pc);
+        }
+    }
+
+    if (s_overlay_region_dirty && pc >= 0x800684a0u && pc < 0x80084000u) {
+        const ImageSignature* matched = NULL;
+        for (int i = 0; i < NUM_OVERLAY_SIGNATURES; i++) {
+            const ImageSignature* sig = &k_overlay_signatures[i];
+            uint32_t base = sig->vram_base;
+            uint32_t w0 = n64_mem_read_u32(base + 0);
+            uint32_t w1 = n64_mem_read_u32(base + 4);
+            uint32_t w2 = n64_mem_read_u32(base + 8);
+            uint32_t w3 = n64_mem_read_u32(base + 12);
+            if (sig->word0 == w0 && sig->word1 == w1 && sig->word2 == w2 && sig->word3 == w3) {
+                uint32_t mid_w = n64_mem_read_u32(base + sig->mid_offset);
+                if (mid_w == sig->mid_word) {
+                    matched = sig;
+                    break;
+                }
+            }
+        }
+        if (matched) {
+            g_n64_level = matched->level_id;
+            s_overlay_region_dirty = false;
+            n64_dispatch_cache_clear();
+            HLOG("[IMAGE SWITCH] Level overlay matched by signature: %s (level=%lu) at PC=0x%08lX\n",
+                   matched->name, (unsigned long)matched->level_id, (unsigned long)pc);
+        } else {
+            HLOG("FATAL [IMAGE TRAP]: No signature match for level overlay! PC=0x%08lX\n", (unsigned long)pc);
+            n64_trap_bad_pc(pc);
+        }
+    }
+}
+
+void n64_dispatch_cache_clear(void) {
+    for (int i = 0; i < DISPATCH_CACHE_SLOTS; i++) {
+        s_dispatch_cache[i].tag = 0;
+    }
+}
+
+void n64_dispatch_cache_invalidate_range(uint32_t start_pc, uint32_t end_pc) {
+    for (int i = 0; i < DISPATCH_CACHE_SLOTS; i++) {
+        if (s_dispatch_cache[i].tag != 0) {
+            uint32_t pc = s_dispatch_cache[i].tag - 1u;
+            if (pc >= start_pc && pc < end_pc) {
+                s_dispatch_cache[i].tag = 0;
+            }
+        }
+    }
+}
+
+#ifdef HERC_SHOT_FRAMES
+uint32_t g_herc_diag_on = 0;
+volatile uint32_t g_herc_pcring[32]; volatile uint32_t g_herc_pcring_i = 0;
+#endif
+void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
+    g_current_cpu = cpu;
+    cpu->pc = entry_pc;
+
+    while (cpu->pc != 0 && cpu->pc != 0xDEADBEEFu) {
+        uint32_t pc = cpu->pc;
+#ifdef HERC_SHOT_FRAMES
+        if (__builtin_expect(g_herc_diag_on, 0)) {
+            static uint32_t dn = 0;
+            g_herc_pcring[(g_herc_pcring_i++) & 31] = pc; (void)dn;
+            { static uint32_t last = 0xFFFFFFFFu; uint32_t cur = n64_mem_read_u32(0x80035FB8); if (cur != last) { debugf("[WIPE] 35FB8 %08lX -> %08lX at pc=%08lX ra=%08lX ring:", (unsigned long)last, (unsigned long)cur, (unsigned long)pc, (unsigned long)cpu->gpr[31]); for (int k = 12; k >= 1; k--) debugf(" %08lX", (unsigned long)g_herc_pcring[(g_herc_pcring_i - k) & 31]); debugf("\n"); last = cur; } }
+        }
+#endif
+        if (__builtin_expect(s_engine_region_dirty || s_overlay_region_dirty, 0)) {
+            n64_check_dirty_images(pc);
+        }
+        uint32_t slot = (pc >> 2) & (DISPATCH_CACHE_SLOTS - 1u);
+
+        if (__builtin_expect(s_dispatch_cache[slot].tag == pc + 1u, 1)) {
+            if (s_dispatch_cache[slot].is_overlay) {
+                if (__builtin_expect(n64_overlay_dispatch(cpu, pc), 1))
+                    continue;
+            } else {
+                if (__builtin_expect(psx_dispatch_game_compiled(cpu, pc), 1))
+                    continue;
+            }
+        }
+
+        /* Cache miss */
+#if defined(N64_TRACE_DISPATCH) && N64_TRACE_DISPATCH
+        HLOG("[DISPATCH] PC=0x%08lX ($ra=0x%08lX)\n",
+               (unsigned long)pc, (unsigned long)cpu->gpr[31]);
+#endif
+
+        if (psx_dispatch_game_compiled(cpu, pc)) {
+            s_dispatch_cache[slot].tag = pc + 1u;
+            s_dispatch_cache[slot].is_overlay = 0;
+            continue;
+        }
+
+        if (n64_overlay_dispatch(cpu, pc)) {
+            s_dispatch_cache[slot].tag = pc + 1u;
+            s_dispatch_cache[slot].is_overlay = 1;
+            continue;
+        }
+
+        /* Not found anywhere */
+        HLOG("FATAL: Target PC 0x%08lX not found in dispatch!\n", (unsigned long)pc);
+        n64_trap_bad_pc(pc);
+        break;
+    }
+}
+
+void call_by_address(CPUState* cpu, uint32_t addr) {
+    uint32_t old_ra = cpu->gpr[31];
+    uint32_t old_pc = cpu->pc;
+    cpu->gpr[31] = 0xDEADBEEFu;
+    n64_run_trampoline(cpu, addr);
+    cpu->gpr[31] = old_ra;
+    cpu->pc = old_pc;
+}
+
+/* Runtime hooks required by recompiled code */
+void psx_check_interrupts_at(CPUState* cpu, uint32_t addr) {
+    (void)cpu; (void)addr;
+}
+
+void psx_check_interrupts_dispatch_entry(CPUState* cpu, uint32_t addr) {
+    (void)cpu; (void)addr;
+}
+
+void psx_syscall(CPUState* cpu, uint32_t code) {
+    HLOG("[SYSCALL] code=0x%08lX PC=0x%08lX $ra=0x%08lX\n",
+           (unsigned long)code, (unsigned long)cpu->pc, (unsigned long)cpu->gpr[31]);
+}
+
+void psx_unknown_dispatch(CPUState* cpu, uint32_t addr, uint32_t phys) {
+    (void)phys;
+    cpu->pc = addr;
+    n64_trap_bad_pc(addr);
+}
+
+void psx_rfe_mark_escape(void) {
+}
+
+void psx_overlay_static_get_stats(uint64_t *checks, uint64_t *hits,
+                                  uint64_t *variant_misses, uint64_t *address_misses) {
+    if (checks) *checks = 0;
+    if (hits) *hits = 0;
+    if (variant_misses) *variant_misses = 0;
+    if (address_misses) *address_misses = 0;
+}

@@ -3,6 +3,20 @@
 
 #include <stdint.h>
 #include <stdbool.h>
+#include <libdragon.h>
+
+/* Log verboso do port: so com make HERC_DEFS=-DHERC_DEBUG_LOG (deixa o jogo muito lento no Ares) */
+#ifdef HERC_DEBUG_LOG
+#define HLOG(...) debugf(__VA_ARGS__)
+#else
+#define HLOG(...) ((void)0)
+#endif
+/* Erros fatais (trap de PC invalido): visiveis tambem nas builds de captura */
+#if defined(HERC_DEBUG_LOG) || defined(HERC_SHOT_FRAMES)
+#define HERR(...) debugf(__VA_ARGS__)
+#else
+#define HERR(...) ((void)0)
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,9 +31,48 @@ typedef struct CPUState {
     uint32_t cop0[32];  /* System control coprocessor registers */
 } CPUState;
 
+#include "herc_psyq.h"
+
 /* 2 MB guest RAM and 1 KB scratchpad stored as 32-bit native words */
 extern uint32_t g_n64_ram[0x200000 / 4];
 extern uint32_t g_n64_scratchpad[0x400 / 4];
+
+/* Active engine and level overlay tracking:
+ * g_n64_engine: 0 = none, 1 = ENGINE1, 2 = ENGINE3, 3 = TITLE
+ * g_n64_level: 0..11 (OV0..OV11)
+ */
+extern uint32_t g_n64_engine;
+extern uint32_t g_n64_level;
+
+/* Direct overlay dispatch by region without CRC or byte-matching guards */
+int n64_overlay_dispatch(CPUState* cpu, uint32_t pc);
+
+/* Invalidate trampoline dispatch cache */
+void n64_dispatch_cache_clear(void);
+void n64_dispatch_cache_invalidate_range(uint32_t start_pc, uint32_t end_pc);
+void call_by_address(CPUState* cpu, uint32_t addr);
+
+/* Image switching: memory writes and signature checks */
+void n64_notify_mem_write(uint32_t dst, uint32_t len);
+void n64_check_dirty_images(uint32_t pc);
+
+/* Copy disc data in host byte order to guest RAM with word-native swapping */
+static inline void n64_copy_guest_disk_data(uint32_t guest_dst_addr, const uint8_t *src, uint32_t size) {
+    uint32_t p = guest_dst_addr & 0x1FFFFFFFu;
+    uint8_t *dst = (uint8_t*)g_n64_ram + (p & 0x1FFFFFu);
+    if (((uintptr_t)dst & 3) == 0 && ((uintptr_t)src & 3) == 0 && (size & 3) == 0) {
+        uint32_t *d32 = (uint32_t*)dst;
+        const uint32_t *s32 = (const uint32_t*)src;
+        uint32_t count = size / 4;
+        for (uint32_t i = 0; i < count; i++) {
+            d32[i] = __builtin_bswap32(s32[i]);
+        }
+    } else {
+        for (uint32_t i = 0; i < size; i++) {
+            dst[i ^ 3] = src[i];
+        }
+    }
+}
 
 /* MMIO trap: unmapped or hardware MMIO accessed directly by guest code */
 void n64_mmio_trap(uint32_t addr, int is_write, uint32_t val);

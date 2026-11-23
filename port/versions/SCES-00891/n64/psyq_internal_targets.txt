@@ -1,0 +1,69 @@
+# PsyQ Internal / Boundary Target Analysis for Disney's Hercules (SCES-00891)
+# Target Architecture: Nintendo 64 (Native VR4300 Recompilation)
+
+================================================================================
+1. OVERVIEW AND CLASSIFICATION
+================================================================================
+When transitioning PsyQ library functions from recompilation to native N64 C implementations,
+jumps or CPS transfers to addresses within the PsyQ library ranges are classified into:
+  Group A: Exact entry points (addr == entry.address)
+           -> Handled as direct call or tail call (herc_<Name>(cpu); return;).
+  Group B: Real independent subroutines packed into the same PsyQ object file
+           -> Split and promoted to distinct functions in psyq_map.toml, herc_psyq.h, psyq_stubs.c.
+  Group C: Erroneous signature matches (false positives in game code)
+           -> Removed from psyq_map.toml.
+  Group D: True internal addresses (continuations, jump tables, middle of loops)
+           -> Emitted as n64_trap_bad_pc(addr); return; to fail safely without re-executing parent.
+
+================================================================================
+2. AUDIT OF INVESTIGATED ADDRESSES
+================================================================================
+
+Target: 0x8001F57C
+- Original Mapping: Swallowed by SsSepPlay (0x8001F544, size 88)
+- Disassembly Analysis:
+    0x8001F544 <SsSepPlay>: lui $v0, 0x8003; lw $v0, 0x599C($v0) ... jr $ra
+    0x8001F57C <SsQuit>: lui $v0, 0x8003; jal SpuQuit; ... jr $ra
+- Resolution: Group B. In PsyQ 3.70 LIBSND.LIB, 0x8001F57C is SsQuit (size 32),
+  called directly by func_80010614 at 0x80010614.
+  Split in psyq_map.toml into SsSepPlay (56 bytes) and SsQuit (32 bytes).
+
+Target: 0x8001CF04
+- Original Mapping: Swallowed by _SsInit (0x8001CE1C, size 312)
+- Disassembly Analysis:
+    0x8001CE1C <_SsInit>: Internal LIBSND sound-system initialization (232 bytes).
+    0x8001CF04 <SsInit>: Public API entry point initializing sound hardware (80 bytes).
+- Resolution: Group B. In PsyQ 3.70 LIBSND.LIB, 0x8001CF04 is SsInit.
+  Split in psyq_map.toml into _SsInit (232 bytes) and SsInit (80 bytes).
+
+Target: 0x80022B0C & 0x80022AEC
+- Original Mapping: Swallowed by SsUtSetReverbFeedback (0x80022AAC, size 132)
+- Disassembly Analysis:
+    0x80022AAC <SsUtSetReverbFeedback>: size 64
+    0x80022AEC <SsUtReverbOff>: size 32 (disables reverb)
+    0x80022B0C <SsUtReverbOn>: size 32 (enables reverb)
+- Resolution: Group B. In PsyQ 3.70 LIBSND.LIB, these are distinct reverb utilities.
+  Split in psyq_map.toml into SsUtSetReverbFeedback (64 bytes), SsUtReverbOff (32 bytes),
+  and SsUtReverbOn (32 bytes).
+
+Target: 0x80026E54
+- Original Mapping: Swallowed by adjacent bzero/memcpy heuristic.
+- Disassembly Analysis:
+    0x80026E54 is the standard LIBC memset entry point.
+- Resolution: Group A. Exact start of memset in SCES_008.91 LIBC.
+
+Target: 0x80054CC0 / 0x80054CC4
+- Original Mapping: Flagged as SsInit at 0x80054CC0 in ENGINE1.
+- Disassembly Analysis:
+    0x80054CBC: jal 0x8004BA7C
+    0x80054CC0: nop
+    0x80054CC4: lw $ra, 16($sp)
+- Resolution: Group C. False positive signature match on NOP in game function func_80054BB8.
+  Removed from ENGINE1 and TITLE in psyq_map.toml.
+
+================================================================================
+3. FINAL COUNTS
+================================================================================
+- Exact PsyQ Entry Targets (Group A + Group B): 147 entries (all handled via herc_<Name>)
+- Removed False Matches (Group C): 2 (ENGINE1 0x80054CC0, TITLE 0x80061A44)
+- Trapped Internal Targets (Group D): 0 remaining unhandled interior jumps

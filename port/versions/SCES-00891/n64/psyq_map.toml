@@ -1,0 +1,4409 @@
+# PsyQ function and library map for Disney's Hercules (SCES-00891)
+# Generated automatically for N64 native recompiler target (Phase 2)
+
+[[function]]
+name = "__main"
+address = "0x80013708"
+image = "SCES_008.91"
+library = "2MBYTE.OBJ"
+size = 8
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "stup2"
+address = "0x80013710"
+image = "SCES_008.91"
+library = "2MBYTE.OBJ"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "stup1"
+address = "0x80013734"
+image = "SCES_008.91"
+library = "2MBYTE.OBJ"
+size = 124
+is_caller_target = false
+
+[[function]]
+name = "stup0"
+address = "0x800137B0"
+image = "SCES_008.91"
+library = "2MBYTE.OBJ"
+size = 28
+is_caller_target = false
+
+[[function]]
+name = "CdInit"
+address = "0x800137CC"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 144
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "def_cbsync"
+address = "0x8001385C"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 40
+is_caller_target = false
+
+[[function]]
+name = "def_cbready"
+address = "0x80013884"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 40
+is_caller_target = false
+
+[[function]]
+name = "def_cbread"
+address = "0x800138AC"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 40
+is_caller_target = false
+
+[[function]]
+name = "CdStatus"
+address = "0x800138D4"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "CdMode"
+address = "0x800138E4"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "CdLastCom"
+address = "0x800138F4"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "CdLastPos"
+address = "0x80013904"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "CdReset"
+address = "0x80013914"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 108
+is_caller_target = false
+
+[[function]]
+name = "CdFlush"
+address = "0x80013980"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "CdSetDebug"
+address = "0x800139A0"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 24
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "CdComstr"
+address = "0x800139B8"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "CdIntstr"
+address = "0x800139EC"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "CdSync"
+address = "0x80013A20"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "CdReady"
+address = "0x80013A40"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "CdSyncCallback"
+address = "0x80013A60"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 24
+is_caller_target = false
+
+[[function]]
+name = "CdReadyCallback"
+address = "0x80013A78"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 24
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "CdControl"
+address = "0x80013A90"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 312
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "CdControlF"
+address = "0x80013BC8"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 300
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "CdControlB"
+address = "0x80013CF4"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 324
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "CdMix"
+address = "0x80013E38"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "CdGetSector"
+address = "0x80013E58"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "CdDataCallback"
+address = "0x80013E78"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "CdDataSync"
+address = "0x80013E9C"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "CdIntToPos"
+address = "0x80013EBC"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 260
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "CdPosToInt"
+address = "0x80013FC0"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 128
+is_caller_target = false
+
+[[function]]
+name = "getintr"
+address = "0x80014040"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 1416
+is_caller_target = false
+
+[[function]]
+name = "CD_sync"
+address = "0x800145C8"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 640
+is_caller_target = false
+
+[[function]]
+name = "CD_ready"
+address = "0x80014848"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 716
+is_caller_target = false
+
+[[function]]
+name = "CD_cw"
+address = "0x80014B14"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 1052
+is_caller_target = false
+
+[[function]]
+name = "CD_vol"
+address = "0x80014F30"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 136
+is_caller_target = false
+
+[[function]]
+name = "CD_flush"
+address = "0x80014FB8"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 224
+is_caller_target = false
+
+[[function]]
+name = "CD_initvol"
+address = "0x80015098"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 244
+is_caller_target = false
+
+[[function]]
+name = "CD_initintr"
+address = "0x8001518C"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 80
+is_caller_target = false
+
+[[function]]
+name = "CD_init"
+address = "0x800151DC"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 492
+is_caller_target = false
+
+[[function]]
+name = "CD_datasync"
+address = "0x800153C8"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 364
+is_caller_target = false
+
+[[function]]
+name = "CD_getsector"
+address = "0x80015534"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 256
+is_caller_target = false
+
+[[function]]
+name = "CD_set_test_parmnum"
+address = "0x80015634"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "callback"
+address = "0x80015644"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 228
+is_caller_target = false
+
+[[function]]
+name = "cb_read"
+address = "0x80015728"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 532
+is_caller_target = false
+
+[[function]]
+name = "cd_read_retry"
+address = "0x8001593C"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 460
+is_caller_target = false
+
+[[function]]
+name = "CdReadBreak"
+address = "0x80015B08"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 80
+is_caller_target = false
+
+[[function]]
+name = "CdRead"
+address = "0x80015B58"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 224
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "CdReadSync"
+address = "0x80015C38"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 204
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "CdReadCallback"
+address = "0x80015D04"
+image = "SCES_008.91"
+library = "LIBCD"
+size = 24
+is_caller_target = false
+
+[[function]]
+name = "Exec"
+address = "0x80015D1C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "FlushCache"
+address = "0x80015D2C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3"]
+
+[[function]]
+name = "_bu_init"
+address = "0x80015D3C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "DeliverEvent"
+address = "0x80015D4C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "SetSp"
+address = "0x80015D5C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "GetSp"
+address = "0x80015D6C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetInitPadFlag"
+address = "0x80015D7C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "ReadInitPadFlag"
+address = "0x80015D8C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "PAD_init"
+address = "0x80015D9C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "InitPAD"
+address = "0x80015E28"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 140
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "StartPAD"
+address = "0x80015EB4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 48
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "StopPAD"
+address = "0x80015EE4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "SetPatchPad"
+address = "0x80015F14"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 128
+is_caller_target = false
+
+[[function]]
+name = "RemovePatchPad"
+address = "0x80015F94"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "_Pad1"
+address = "0x80015FCC"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 104
+is_caller_target = false
+
+[[function]]
+name = "_IsVSync"
+address = "0x80016034"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 64
+is_caller_target = false
+
+[[function]]
+name = "InitPAD2"
+address = "0x80016074"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "StartPAD2"
+address = "0x80016084"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "StopPAD2"
+address = "0x80016094"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "PAD_init2"
+address = "0x800160A4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "EnterCriticalSection"
+address = "0x800160B4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "ExitCriticalSection"
+address = "0x800160C4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "ChangeClearPAD"
+address = "0x800160D4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "SysEnqIntRP"
+address = "0x800160E4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "SysDeqIntRP"
+address = "0x800160F4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "EnablePAD"
+address = "0x80016104"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "DesablePAD"
+address = "0x80016118"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "_patch_pad"
+address = "0x8001612C"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 104
+is_caller_target = false
+
+[[function]]
+name = "VSync"
+address = "0x80016194"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 328
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "v_wait"
+address = "0x800162DC"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 156
+is_caller_target = false
+
+[[function]]
+name = "ChangeClearRCnt"
+address = "0x80016378"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "ResetCallback"
+address = "0x80016388"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 48
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "InterruptCallback"
+address = "0x800163B8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "DMACallback"
+address = "0x800163E8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "VSyncCallback"
+address = "0x80016418"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 52
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "VSyncCallbacks"
+address = "0x8001644C"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "StopCallback"
+address = "0x8001647C"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "RestartCallback"
+address = "0x800164AC"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "CheckCallback"
+address = "0x800164DC"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "GetIntrMask"
+address = "0x800164EC"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 24
+is_caller_target = false
+
+[[function]]
+name = "SetIntrMask"
+address = "0x80016504"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 28
+is_caller_target = false
+
+[[function]]
+name = "startIntr"
+address = "0x80016520"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 220
+is_caller_target = false
+
+[[function]]
+name = "trapIntr"
+address = "0x800165FC"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 488
+is_caller_target = false
+
+[[function]]
+name = "setIntr"
+address = "0x800167E4"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 340
+is_caller_target = false
+
+[[function]]
+name = "stopIntr"
+address = "0x80016938"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 172
+is_caller_target = false
+
+[[function]]
+name = "restartIntr"
+address = "0x800169E4"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 136
+is_caller_target = false
+
+[[function]]
+name = "memclr"
+address = "0x80016A6C"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 76
+is_caller_target = false
+
+[[function]]
+name = "ReturnFromException"
+address = "0x80016AB8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "ResetEntryInt"
+address = "0x80016AC8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "HookEntryInt"
+address = "0x80016AD8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "startIntrVSync"
+address = "0x80016AE8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 88
+is_caller_target = false
+
+[[function]]
+name = "trapIntrVSync"
+address = "0x80016B40"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 120
+is_caller_target = false
+
+[[function]]
+name = "setIntrVSync"
+address = "0x80016BB8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 88
+is_caller_target = false
+
+[[function]]
+name = "startIntrDMA"
+address = "0x80016C10"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 80
+is_caller_target = false
+
+[[function]]
+name = "trapIntrDMA"
+address = "0x80016C60"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 388
+is_caller_target = false
+
+[[function]]
+name = "setIntrDMA"
+address = "0x80016DE4"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 212
+is_caller_target = false
+
+[[function]]
+name = "SetVideoMode"
+address = "0x80016EB8"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 24
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "GetVideoMode"
+address = "0x80016ED0"
+image = "SCES_008.91"
+library = "LIBETC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "LoadTPage"
+address = "0x80016EE0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 236
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "LoadClut"
+address = "0x80016FCC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 104
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "LoadClut2"
+address = "0x80017034"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 104
+is_caller_target = false
+
+[[function]]
+name = "SetDefDrawEnv"
+address = "0x8001709C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 208
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "SetDefDispEnv"
+address = "0x8001716C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 60
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "SetDumpFnt"
+address = "0x800171A8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 64
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "FntLoad"
+address = "0x800171E8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 164
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "FntOpen"
+address = "0x8001728C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 696
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "FntFlush"
+address = "0x80017544"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 792
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "FntPrint"
+address = "0x8001785C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 992
+is_caller_target = true
+callers = ["ENGINE3"]
+
+[[function]]
+name = "GetTPage"
+address = "0x80017C3C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 208
+is_caller_target = true
+callers = ["ENGINE3", "TITLE", "OV2"]
+
+[[function]]
+name = "GetClut"
+address = "0x80017D0C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 24
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3"]
+
+[[function]]
+name = "DumpTPage"
+address = "0x80017D24"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "DumpClut"
+address = "0x80017DF4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 64
+is_caller_target = false
+
+[[function]]
+name = "NextPrim"
+address = "0x80017E34"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 28
+is_caller_target = false
+
+[[function]]
+name = "IsEndPrim"
+address = "0x80017E50"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 28
+is_caller_target = false
+
+[[function]]
+name = "AddPrim"
+address = "0x80017E6C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 60
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE", "OV2"]
+
+[[function]]
+name = "AddPrims"
+address = "0x80017EA8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 60
+is_caller_target = false
+
+[[function]]
+name = "CatPrim"
+address = "0x80017EE4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "TermPrim"
+address = "0x80017F08"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 24
+is_caller_target = false
+
+[[function]]
+name = "SetSemiTrans"
+address = "0x80017F20"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 40
+is_caller_target = true
+callers = ["ENGINE1", "TITLE"]
+
+[[function]]
+name = "SetShadeTex"
+address = "0x80017F48"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 40
+is_caller_target = false
+
+[[function]]
+name = "SetPolyF3"
+address = "0x80017F70"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetPolyFT3"
+address = "0x80017F84"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3"]
+
+[[function]]
+name = "SetPolyG3"
+address = "0x80017F98"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetPolyGT3"
+address = "0x80017FAC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetPolyF4"
+address = "0x80017FC0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "SetPolyFT4"
+address = "0x80017FD4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "OV2"]
+
+[[function]]
+name = "SetPolyG4"
+address = "0x80017FE8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "SetPolyGT4"
+address = "0x80017FFC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "SetSprt8"
+address = "0x80018010"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetSprt16"
+address = "0x80018024"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "SetSprt"
+address = "0x80018038"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = true
+callers = ["OV2", "OV8", "OV9"]
+
+[[function]]
+name = "SetTile1"
+address = "0x8001804C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetTile8"
+address = "0x80018060"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetTile16"
+address = "0x80018074"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetTile"
+address = "0x80018088"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetLineF2"
+address = "0x8001809C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetLineG2"
+address = "0x800180B0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "SetLineF3"
+address = "0x800180C4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "SetLineG3"
+address = "0x800180E4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "SetLineF4"
+address = "0x80018104"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "SetLineG4"
+address = "0x80018124"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "SetDrawTPage"
+address = "0x80018144"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 180
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "SetDrawMove"
+address = "0x800181F8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 96
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetDrawLoad"
+address = "0x80018258"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 108
+is_caller_target = false
+
+[[function]]
+name = "MargePrim"
+address = "0x800182C4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "DumpDrawEnv"
+address = "0x800182FC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 384
+is_caller_target = false
+
+[[function]]
+name = "DumpDispEnv"
+address = "0x8001847C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 172
+is_caller_target = false
+
+[[function]]
+name = "ResetGraph"
+address = "0x80018528"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 388
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SetGraphReverse"
+address = "0x800186AC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 276
+is_caller_target = false
+
+[[function]]
+name = "SetGraphDebug"
+address = "0x800187C0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 100
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SetGraphQueue"
+address = "0x80018824"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 172
+is_caller_target = false
+
+[[function]]
+name = "GetGraphType"
+address = "0x800188D0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "GetGraphDebug"
+address = "0x800188E0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "DrawSyncCallback"
+address = "0x800188F0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 92
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetDispMask"
+address = "0x8001894C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 156
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "DrawSync"
+address = "0x800189E8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 108
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "checkRECT"
+address = "0x80018A54"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 296
+is_caller_target = false
+
+[[function]]
+name = "ClearImage"
+address = "0x80018B7C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 148
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "ClearImage2"
+address = "0x80018C10"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 156
+is_caller_target = false
+
+[[function]]
+name = "LoadImage"
+address = "0x80018CAC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 100
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "StoreImage"
+address = "0x80018D10"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 100
+is_caller_target = false
+
+[[function]]
+name = "MoveImage"
+address = "0x80018D74"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 196
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "ClearOTag"
+address = "0x80018E38"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 184
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "ClearOTagR"
+address = "0x80018EF0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 152
+is_caller_target = false
+
+[[function]]
+name = "DrawPrim"
+address = "0x80018F88"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 96
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "DrawOTag"
+address = "0x80018FE8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 116
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "PutDrawEnv"
+address = "0x8001905C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 260
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "DrawOTagEnv"
+address = "0x80019160"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 284
+is_caller_target = false
+
+[[function]]
+name = "GetDrawEnv"
+address = "0x8001927C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "PutDispEnv"
+address = "0x800192B4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 1192
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "GetDispEnv"
+address = "0x8001975C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "GetODE"
+address = "0x80019794"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "SetTexWindow"
+address = "0x800197C4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 60
+is_caller_target = false
+
+[[function]]
+name = "SetDrawArea"
+address = "0x80019800"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 132
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "OV2"]
+
+[[function]]
+name = "SetDrawOffset"
+address = "0x80019884"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 68
+is_caller_target = false
+
+[[function]]
+name = "SetPriority"
+address = "0x800198C8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 44
+is_caller_target = false
+
+[[function]]
+name = "SetDrawMode"
+address = "0x800198F4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 88
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE", "OV9"]
+
+[[function]]
+name = "SetDrawEnv"
+address = "0x8001994C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 536
+is_caller_target = false
+
+[[function]]
+name = "SetDrawEnv2"
+address = "0x80019B64"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 656
+is_caller_target = false
+
+[[function]]
+name = "get_mode"
+address = "0x80019DF4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 88
+is_caller_target = false
+
+[[function]]
+name = "get_cs"
+address = "0x80019E4C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 204
+is_caller_target = false
+
+[[function]]
+name = "get_ce"
+address = "0x80019F18"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 204
+is_caller_target = false
+
+[[function]]
+name = "get_ofs"
+address = "0x80019FE4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 68
+is_caller_target = false
+
+[[function]]
+name = "get_tw"
+address = "0x8001A028"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 132
+is_caller_target = false
+
+[[function]]
+name = "get_dx"
+address = "0x8001A0AC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 176
+is_caller_target = false
+
+[[function]]
+name = "_status"
+address = "0x8001A15C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 24
+is_caller_target = false
+
+[[function]]
+name = "_otc"
+address = "0x8001A174"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 232
+is_caller_target = false
+
+[[function]]
+name = "_clr"
+address = "0x8001A25C"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 604
+is_caller_target = false
+
+[[function]]
+name = "_dws"
+address = "0x8001A4B8"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 572
+is_caller_target = false
+
+[[function]]
+name = "_drs"
+address = "0x8001A6F4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 644
+is_caller_target = false
+
+[[function]]
+name = "_ctl"
+address = "0x8001A978"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 40
+is_caller_target = false
+
+[[function]]
+name = "_getctl"
+address = "0x8001A9A0"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "_cwb"
+address = "0x8001A9B4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 80
+is_caller_target = false
+
+[[function]]
+name = "_cwc"
+address = "0x8001AA04"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 76
+is_caller_target = false
+
+[[function]]
+name = "_param"
+address = "0x8001AA50"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "_addque"
+address = "0x8001AA80"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "_addque2"
+address = "0x8001AAA4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 736
+is_caller_target = false
+
+[[function]]
+name = "_exeque"
+address = "0x8001AD84"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 748
+is_caller_target = false
+
+[[function]]
+name = "_reset"
+address = "0x8001B070"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 348
+is_caller_target = false
+
+[[function]]
+name = "_sync"
+address = "0x8001B1CC"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 328
+is_caller_target = false
+
+[[function]]
+name = "set_alarm"
+address = "0x8001B314"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "get_alarm"
+address = "0x8001B348"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 364
+is_caller_target = false
+
+[[function]]
+name = "_version"
+address = "0x8001B4B4"
+image = "SCES_008.91"
+library = "LIBGPU"
+size = 220
+is_caller_target = false
+
+[[function]]
+name = "memset"
+address = "0x8001B590"
+image = "SCES_008.91"
+library = "LIBC"
+size = 44
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE", "OV6"]
+
+[[function]]
+name = "GPU_cw"
+address = "0x8001B5BC"
+image = "SCES_008.91"
+library = "LIBC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "SpuReserveReverbWorkArea"
+address = "0x8001B5CC"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 80
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "_SpuInit"
+address = "0x8001B61C"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 248
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SpuStart"
+address = "0x8001B714"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 124
+is_caller_target = false
+
+[[function]]
+name = "OpenEvent"
+address = "0x8001B790"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "EnableEvent"
+address = "0x8001B7A0"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "_spu_init"
+address = "0x8001B7B0"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 660
+is_caller_target = false
+
+[[function]]
+name = "_spu_writeByIO"
+address = "0x8001BA44"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 460
+is_caller_target = false
+
+[[function]]
+name = "_spu_FiDMA"
+address = "0x8001BC10"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "_spu_r_"
+address = "0x8001BCE0"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 188
+is_caller_target = false
+
+[[function]]
+name = "_spu_t"
+address = "0x8001BD9C"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 656
+is_caller_target = false
+
+[[function]]
+name = "_spu_write"
+address = "0x8001C02C"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 136
+is_caller_target = false
+
+[[function]]
+name = "_spu_read"
+address = "0x8001C0B4"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 104
+is_caller_target = false
+
+[[function]]
+name = "_spu_FsetRXX"
+address = "0x8001C11C"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 72
+is_caller_target = false
+
+[[function]]
+name = "_spu_FsetRXXa"
+address = "0x8001C164"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 164
+is_caller_target = false
+
+[[function]]
+name = "_spu_FgetRXXa"
+address = "0x8001C208"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 60
+is_caller_target = false
+
+[[function]]
+name = "_spu_FsetPCR"
+address = "0x8001C244"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 96
+is_caller_target = false
+
+[[function]]
+name = "_spu_FsetDelayW"
+address = "0x8001C2A4"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 44
+is_caller_target = false
+
+[[function]]
+name = "_spu_FsetDelayR"
+address = "0x8001C2D0"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 44
+is_caller_target = false
+
+[[function]]
+name = "_spu_FwaitFs"
+address = "0x8001C2FC"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 96
+is_caller_target = false
+
+[[function]]
+name = "_SpuDataCallback"
+address = "0x8001C35C"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "_SpuIsInAllocateArea"
+address = "0x8001C380"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 128
+is_caller_target = false
+
+[[function]]
+name = "_SpuIsInAllocateArea_"
+address = "0x8001C400"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "SpuReadDecodedData"
+address = "0x8001C48C"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 112
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SpuSetCommonAttr"
+address = "0x8001C4FC"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 916
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "SpuGetCommonAttr"
+address = "0x8001C890"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 772
+is_caller_target = true
+callers = ["SCES_008.93", "TITLE"]
+
+[[function]]
+name = "_SsClose"
+address = "0x8001CB94"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 380
+is_caller_target = false
+
+[[function]]
+name = "SsSeqClose"
+address = "0x8001CD10"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 36
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsSepClose"
+address = "0x8001CD34"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "SsEnd"
+address = "0x8001CD58"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 196
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "_SsInit"
+address = "0x8001CE1C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 232
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsInit"
+address = "0x8001CF04"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 80
+is_caller_target = true
+callers = ["ENGINE3"]
+
+[[function]]
+name = "SsSeqOpen"
+address = "0x8001CF54"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 784
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "_SsContBankChange"
+address = "0x8001D264"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 128
+is_caller_target = false
+
+[[function]]
+name = "_SsContDataEntry"
+address = "0x8001D2E4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1072
+is_caller_target = false
+
+[[function]]
+name = "_SsContMainVol"
+address = "0x8001D714"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 216
+is_caller_target = false
+
+[[function]]
+name = "_SsContPanpot"
+address = "0x8001D7EC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "_SsContDamper"
+address = "0x8001D8BC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 176
+is_caller_target = false
+
+[[function]]
+name = "_SsContExternal"
+address = "0x8001D96C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 144
+is_caller_target = false
+
+[[function]]
+name = "_SsContNrpn1"
+address = "0x8001D9FC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 312
+is_caller_target = false
+
+[[function]]
+name = "_SsContNrpn2"
+address = "0x8001DB34"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 316
+is_caller_target = false
+
+[[function]]
+name = "_SsContRpn1"
+address = "0x8001DC70"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 120
+is_caller_target = false
+
+[[function]]
+name = "_SsContRpn2"
+address = "0x8001DCE8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 120
+is_caller_target = false
+
+[[function]]
+name = "_SsContResetAll"
+address = "0x8001DD60"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 196
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr0"
+address = "0x8001DE24"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 144
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr1"
+address = "0x8001DEB4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 188
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr2"
+address = "0x8001DF70"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 144
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr3"
+address = "0x8001E000"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 144
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr4"
+address = "0x8001E090"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 180
+is_caller_target = false
+
+[[function]]
+name = "_SsUtResolveADSR"
+address = "0x8001E144"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 92
+is_caller_target = false
+
+[[function]]
+name = "_SsUtBuildADSR"
+address = "0x8001E1A0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr5"
+address = "0x8001E22C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 184
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr6"
+address = "0x8001E2E4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 176
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr7"
+address = "0x8001E394"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 176
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr8"
+address = "0x8001E444"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 180
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr9"
+address = "0x8001E4F8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 184
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr10"
+address = "0x8001E5B0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 180
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr11"
+address = "0x8001E664"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 168
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr12"
+address = "0x8001E70C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 220
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr13"
+address = "0x8001E7E8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 160
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr14"
+address = "0x8001E888"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 196
+is_caller_target = false
+
+[[function]]
+name = "_SsSetNrpnVabAttr16"
+address = "0x8001E94C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 148
+is_caller_target = false
+
+[[function]]
+name = "_SsSetPitchBend"
+address = "0x8001E9E0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 184
+is_caller_target = false
+
+[[function]]
+name = "_SsSetControlChange"
+address = "0x8001EA98"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 576
+is_caller_target = false
+
+[[function]]
+name = "_SsGetMetaEvent"
+address = "0x8001ECD8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 472
+is_caller_target = false
+
+[[function]]
+name = "_SsNoteOn"
+address = "0x8001EEB0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 232
+is_caller_target = false
+
+[[function]]
+name = "_SsSetProgramChange"
+address = "0x8001EF98"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 120
+is_caller_target = false
+
+[[function]]
+name = "_SsReadDeltaValue"
+address = "0x8001F010"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 184
+is_caller_target = false
+
+[[function]]
+name = "_SsInitSoundSeq"
+address = "0x8001F0C8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 792
+is_caller_target = false
+
+[[function]]
+name = "_SsSndSetPauseMode"
+address = "0x8001F3E0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 216
+is_caller_target = false
+
+[[function]]
+name = "SsSeqPause"
+address = "0x8001F4B8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 40
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsSepPause"
+address = "0x8001F4E0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 44
+is_caller_target = false
+
+[[function]]
+name = "SsSeqPlay"
+address = "0x8001F50C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 56
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsSepPlay"
+address = "0x8001F544"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "SsQuit"
+address = "0x8001F57C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "SpuQuit"
+address = "0x8001F59C"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 124
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "CloseEvent"
+address = "0x8001F618"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "DisableEvent"
+address = "0x8001F628"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "_SsSndSetReplayMode"
+address = "0x8001F638"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 164
+is_caller_target = false
+
+[[function]]
+name = "SsSeqReplay"
+address = "0x8001F6DC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 40
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsSepReplay"
+address = "0x8001F704"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 44
+is_caller_target = false
+
+[[function]]
+name = "Snd_SetPlayMode"
+address = "0x8001F730"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 256
+is_caller_target = false
+
+[[function]]
+name = "SsSetMVol"
+address = "0x8001F830"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 80
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "_SsStart"
+address = "0x8001F880"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 616
+is_caller_target = false
+
+[[function]]
+name = "SsStart"
+address = "0x8001FAE8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 32
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsStart2"
+address = "0x8001FB08"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "_SsTrapIntrVSync"
+address = "0x8001FB28"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 64
+is_caller_target = false
+
+[[function]]
+name = "_SsSeqCalledTbyT_1per2"
+address = "0x8001FB68"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 80
+is_caller_target = false
+
+[[function]]
+name = "SetRCnt"
+address = "0x8001FBB8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 156
+is_caller_target = false
+
+[[function]]
+name = "GetRCnt"
+address = "0x8001FC54"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "StartRCnt"
+address = "0x8001FC8C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "StopRCnt"
+address = "0x8001FCC0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "ResetRCnt"
+address = "0x8001FCF8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "SsSeqCalledTbyT"
+address = "0x8001FD30"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 628
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "_SsSndCrescendo"
+address = "0x8001FFA4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 736
+is_caller_target = false
+
+[[function]]
+name = "_SsSndDecrescendo"
+address = "0x80020284"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 672
+is_caller_target = false
+
+[[function]]
+name = "_SsSndPause"
+address = "0x80020524"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "_SsSeqPlay"
+address = "0x800205F4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 272
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "_SsSeqGetEof"
+address = "0x80020704"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 452
+is_caller_target = false
+
+[[function]]
+name = "_SsGetSeqData"
+address = "0x800208C8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 740
+is_caller_target = false
+
+[[function]]
+name = "_SsSndNextSep"
+address = "0x80020BAC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 264
+is_caller_target = false
+
+[[function]]
+name = "_SsSndReplay"
+address = "0x80020CB4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 104
+is_caller_target = false
+
+[[function]]
+name = "_SsSndStop"
+address = "0x80020D1C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 360
+is_caller_target = false
+
+[[function]]
+name = "SsSeqStop"
+address = "0x80020E84"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 40
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsSepStop"
+address = "0x80020EAC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 44
+is_caller_target = false
+
+[[function]]
+name = "SsSetTableSize"
+address = "0x80020ED8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 480
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsSetTickMode"
+address = "0x800210B8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 364
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsSetTickCallback"
+address = "0x80021224"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 36
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "_SsSndSetVol"
+address = "0x80021248"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "SsSeqSetVol"
+address = "0x80021280"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 48
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsSepSetVol"
+address = "0x800212B0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 56
+is_caller_target = false
+
+[[function]]
+name = "SsSeqGetVol"
+address = "0x800212E8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "_SsSndTempo"
+address = "0x8002131C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 480
+is_caller_target = false
+
+[[function]]
+name = "SsUtFlush"
+address = "0x800214FC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 64
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE", "OV3"]
+
+[[function]]
+name = "SsUtGetProgAtr"
+address = "0x8002153C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 264
+is_caller_target = true
+callers = ["SCES_008.93", "OV3"]
+
+[[function]]
+name = "SsUtGetVagAtr"
+address = "0x80021644"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 572
+is_caller_target = true
+callers = ["SCES_008.93", "OV3"]
+
+[[function]]
+name = "SsUtGetVBaddrInSB"
+address = "0x80021880"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 80
+is_caller_target = true
+callers = ["SCES_008.93", "OV3"]
+
+[[function]]
+name = "SsUtKeyOnV"
+address = "0x800218D0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 916
+is_caller_target = false
+
+[[function]]
+name = "SsUtKeyOffV"
+address = "0x80021C64"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 120
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtSetReverbDelay"
+address = "0x80021CDC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 64
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SpuSetReverbModeParam"
+address = "0x80021D1C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1272
+is_caller_target = false
+
+[[function]]
+name = "_spu_setReverbAttr"
+address = "0x80022214"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1232
+is_caller_target = false
+
+[[function]]
+name = "SpuClearReverbWorkArea"
+address = "0x800226E4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 412
+is_caller_target = false
+
+[[function]]
+name = "WaitEvent"
+address = "0x80022880"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "SsUtSetReverbDepth"
+address = "0x80022890"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 152
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsUtSetReverbType"
+address = "0x80022928"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 164
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsUtGetReverbType"
+address = "0x800229CC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "SpuSetReverb"
+address = "0x800229DC"
+image = "SCES_008.91"
+library = "LIBSPU"
+size = 208
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsUtSetReverbFeedback"
+address = "0x80022AAC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 64
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "SsUtReverbOff"
+address = "0x80022AEC"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "SsUtReverbOn"
+address = "0x80022B0C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "SsUtSetVagAtr"
+address = "0x80022B2C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 456
+is_caller_target = false
+
+[[function]]
+name = "_SsVmDoAllocate"
+address = "0x80022CF4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 532
+is_caller_target = false
+
+[[function]]
+name = "_SsVmDamperOff"
+address = "0x80022F08"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "_SsVmDamperOn"
+address = "0x80022F18"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 20
+is_caller_target = false
+
+[[function]]
+name = "_SsVmFlush"
+address = "0x80022F2C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 948
+is_caller_target = false
+
+[[function]]
+name = "SpuSetNoiseVoice"
+address = "0x800232E0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "_SpuSetAnyVoice"
+address = "0x80023304"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 520
+is_caller_target = false
+
+[[function]]
+name = "_SsVmInit"
+address = "0x8002350C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 784
+is_caller_target = false
+
+[[function]]
+name = "SpuInitMalloc"
+address = "0x8002381C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 84
+is_caller_target = false
+
+[[function]]
+name = "_spu_setInTransfer"
+address = "0x80023870"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 44
+is_caller_target = false
+
+[[function]]
+name = "_spu_getInTransfer"
+address = "0x8002389C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 24
+is_caller_target = false
+
+[[function]]
+name = "_SsVmKeyOn"
+address = "0x800238B4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1360
+is_caller_target = false
+
+[[function]]
+name = "_SsVmKeyOff"
+address = "0x80023E04"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 332
+is_caller_target = false
+
+[[function]]
+name = "_SsVmSeKeyOn"
+address = "0x80023F50"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 236
+is_caller_target = false
+
+[[function]]
+name = "_SsVmSeKeyOff"
+address = "0x8002403C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "KeyOnCheck"
+address = "0x80024070"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 8
+is_caller_target = false
+
+[[function]]
+name = "_SsVmAlloc"
+address = "0x80024078"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 620
+is_caller_target = false
+
+[[function]]
+name = "note2pitch"
+address = "0x800242E4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 196
+is_caller_target = false
+
+[[function]]
+name = "note2pitch2"
+address = "0x800243A8"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 252
+is_caller_target = false
+
+[[function]]
+name = "vmNoiseOn"
+address = "0x800244A4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1228
+is_caller_target = false
+
+[[function]]
+name = "vmNoiseOff"
+address = "0x80024970"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 68
+is_caller_target = false
+
+[[function]]
+name = "_SsVmKeyOffNow"
+address = "0x800249B4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "_SsVmKeyOnNow"
+address = "0x80024A84"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1252
+is_caller_target = false
+
+[[function]]
+name = "_SsVmPBVoice"
+address = "0x80024F68"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 512
+is_caller_target = false
+
+[[function]]
+name = "_SsVmPitchBend"
+address = "0x80025168"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 240
+is_caller_target = false
+
+[[function]]
+name = "_SsVmSetSeqVol"
+address = "0x80025258"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1344
+is_caller_target = false
+
+[[function]]
+name = "_SsVmGetSeqVol"
+address = "0x80025798"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 108
+is_caller_target = false
+
+[[function]]
+name = "_SsVmGetSeqLVol"
+address = "0x80025804"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 80
+is_caller_target = false
+
+[[function]]
+name = "_SsVmGetSeqRVol"
+address = "0x80025854"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 80
+is_caller_target = false
+
+[[function]]
+name = "_SsVmSeqKeyOff"
+address = "0x800258A4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 156
+is_caller_target = false
+
+[[function]]
+name = "_SsVmSelectToneAndVag"
+address = "0x80025940"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 180
+is_caller_target = false
+
+[[function]]
+name = "_SsVmSetVol"
+address = "0x800259F4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 1412
+is_caller_target = false
+
+[[function]]
+name = "_SsVmVSetUp"
+address = "0x80025F78"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 196
+is_caller_target = false
+
+[[function]]
+name = "SsVabClose"
+address = "0x8002603C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 132
+is_caller_target = true
+callers = ["SCES_008.93", "OV3"]
+
+[[function]]
+name = "SpuFree"
+address = "0x800260C0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 124
+is_caller_target = false
+
+[[function]]
+name = "_spu_gcSPU"
+address = "0x8002613C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 776
+is_caller_target = false
+
+[[function]]
+name = "SsVabOpenHead"
+address = "0x80026444"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 48
+is_caller_target = true
+callers = ["SCES_008.93", "OV3"]
+
+[[function]]
+name = "SsVabOpenHeadSticky"
+address = "0x80026474"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "SsVabFakeHead"
+address = "0x800264A4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "SsVabOpenHeadWithMode"
+address = "0x800264D4"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 988
+is_caller_target = false
+
+[[function]]
+name = "SpuMalloc"
+address = "0x800268B0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 712
+is_caller_target = false
+
+[[function]]
+name = "SsVabTransBody"
+address = "0x80026B78"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 192
+is_caller_target = true
+callers = ["SCES_008.93", "OV3"]
+
+[[function]]
+name = "SpuRead"
+address = "0x80026C38"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 96
+is_caller_target = false
+
+[[function]]
+name = "SpuSetTransferStartAddr"
+address = "0x80026C98"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 88
+is_caller_target = false
+
+[[function]]
+name = "SpuSetTransferMode"
+address = "0x80026CF0"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "SsVabTransCompleted"
+address = "0x80026D24"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 40
+is_caller_target = true
+callers = ["SCES_008.93", "OV3"]
+
+[[function]]
+name = "SpuIsTransferCompleted"
+address = "0x80026D4C"
+image = "SCES_008.91"
+library = "LIBSND"
+size = 168
+is_caller_target = false
+
+[[function]]
+name = "TestEvent"
+address = "0x80026DF4"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 48
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "setjmp"
+address = "0x80026E24"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "strlen"
+address = "0x80026E34"
+image = "SCES_008.91"
+library = "LIBAPI"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "memcpy"
+address = "0x80026E44"
+image = "SCES_008.91"
+library = "LIBC"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "memset"
+address = "0x80026E54"
+image = "SCES_008.91"
+library = "LIBC"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE", "OV6"]
+
+[[function]]
+name = "srand"
+address = "0x80026E64"
+image = "SCES_008.91"
+library = "LIBC"
+size = 16
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "printf"
+address = "0x80026E74"
+image = "SCES_008.91"
+library = "LIBC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "memmove"
+address = "0x80026E84"
+image = "SCES_008.91"
+library = "LIBC"
+size = 108
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3"]
+
+[[function]]
+name = "InitCARD"
+address = "0x80026EF0"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 84
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "StartCARD"
+address = "0x80026F44"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 56
+is_caller_target = true
+callers = ["SCES_008.93"]
+
+[[function]]
+name = "StopCARD"
+address = "0x80026F7C"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "InitCARD2"
+address = "0x80026FAC"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "StartCARD2"
+address = "0x80026FBC"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "StopCARD2"
+address = "0x80026FCC"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 104
+is_caller_target = false
+
+[[function]]
+name = "_patch_card"
+address = "0x80027034"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 184
+is_caller_target = false
+
+[[function]]
+name = "_patch_card2"
+address = "0x800270EC"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 144
+is_caller_target = false
+
+[[function]]
+name = "_ExitCard"
+address = "0x8002717C"
+image = "SCES_008.91"
+library = "LIBCARD"
+size = 128
+is_caller_target = false
+
+[[function]]
+name = "__main"
+address = "0x80038350"
+image = "ENGINE1"
+library = "2MBYTE.OBJ"
+size = 8
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "stup2"
+address = "0x80038358"
+image = "ENGINE1"
+library = "2MBYTE.OBJ"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "stup1"
+address = "0x8003837C"
+image = "ENGINE1"
+library = "2MBYTE.OBJ"
+size = 124
+is_caller_target = false
+
+[[function]]
+name = "stup0"
+address = "0x800383F8"
+image = "ENGINE1"
+library = "2MBYTE.OBJ"
+size = 120
+is_caller_target = false
+
+[[function]]
+name = "ScaleMatrix"
+address = "0x80068ABC"
+image = "ENGINE1"
+library = "LIBGTE"
+size = 304
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetGeomOffset"
+address = "0x80068BEC"
+image = "ENGINE1"
+library = "LIBGTE"
+size = 32
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetGeomScreen"
+address = "0x80068C0C"
+image = "ENGINE1"
+library = "LIBGTE"
+size = 16
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "RotMatrix"
+address = "0x80068C1C"
+image = "ENGINE1"
+library = "LIBGTE"
+size = 656
+is_caller_target = true
+callers = ["ENGINE1"]
+
+[[function]]
+name = "RotMatrixYXZ"
+address = "0x80068EAC"
+image = "ENGINE1"
+library = "LIBGTE"
+size = 676
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "_patch_gte"
+address = "0x80069150"
+image = "ENGINE1"
+library = "LIBGTE"
+size = 140
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "CdDiskReady"
+address = "0x800691DC"
+image = "ENGINE1"
+library = "LIBCD"
+size = 284
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3"]
+
+[[function]]
+name = "CdGetDiskType"
+address = "0x800692F8"
+image = "ENGINE1"
+library = "LIBCD"
+size = 368
+is_caller_target = false
+
+[[function]]
+name = "SpuRGetAllKeysStatus"
+address = "0x80069468"
+image = "ENGINE1"
+library = "LIBSPU"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "SpuGetAllKeysStatus"
+address = "0x80069538"
+image = "ENGINE1"
+library = "LIBSPU"
+size = 136
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SpuGetVoiceStartAddr"
+address = "0x800695C0"
+image = "ENGINE1"
+library = "LIBSPU"
+size = 44
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtKeyOn"
+address = "0x800695EC"
+image = "ENGINE1"
+library = "LIBSND"
+size = 924
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtKeyOff"
+address = "0x80069988"
+image = "ENGINE1"
+library = "LIBSND"
+size = 280
+is_caller_target = false
+
+[[function]]
+name = "SsUtGetDetVVol"
+address = "0x80069AA0"
+image = "ENGINE1"
+library = "LIBSND"
+size = 88
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtSetDetVVol"
+address = "0x80069AF8"
+image = "ENGINE1"
+library = "LIBSND"
+size = 108
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtGetVVol"
+address = "0x80069B64"
+image = "ENGINE1"
+library = "LIBSND"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "SsUtSetVVol"
+address = "0x80069BF0"
+image = "ENGINE1"
+library = "LIBSND"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "strncmp"
+address = "0x80069C7C"
+image = "ENGINE1"
+library = "LIBC"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "__main"
+address = "0x80038350"
+image = "ENGINE3"
+library = "2MBYTE.OBJ"
+size = 8
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "stup2"
+address = "0x80038358"
+image = "ENGINE3"
+library = "2MBYTE.OBJ"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "stup1"
+address = "0x8003837C"
+image = "ENGINE3"
+library = "2MBYTE.OBJ"
+size = 124
+is_caller_target = false
+
+[[function]]
+name = "stup0"
+address = "0x800383F8"
+image = "ENGINE3"
+library = "2MBYTE.OBJ"
+size = 120
+is_caller_target = false
+
+[[function]]
+name = "ScaleMatrix"
+address = "0x8005FA94"
+image = "ENGINE3"
+library = "LIBGTE"
+size = 304
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetGeomOffset"
+address = "0x8005FBC4"
+image = "ENGINE3"
+library = "LIBGTE"
+size = 32
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetGeomScreen"
+address = "0x8005FBE4"
+image = "ENGINE3"
+library = "LIBGTE"
+size = 16
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "RotMatrixYXZ"
+address = "0x8005FBF4"
+image = "ENGINE3"
+library = "LIBGTE"
+size = 676
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "_patch_gte"
+address = "0x8005FE98"
+image = "ENGINE3"
+library = "LIBGTE"
+size = 140
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "CdDiskReady"
+address = "0x8005FF24"
+image = "ENGINE3"
+library = "LIBCD"
+size = 284
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3"]
+
+[[function]]
+name = "CdGetDiskType"
+address = "0x80060040"
+image = "ENGINE3"
+library = "LIBCD"
+size = 368
+is_caller_target = false
+
+[[function]]
+name = "SpuRGetAllKeysStatus"
+address = "0x800601B0"
+image = "ENGINE3"
+library = "LIBSPU"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "SpuGetAllKeysStatus"
+address = "0x80060280"
+image = "ENGINE3"
+library = "LIBSPU"
+size = 136
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SpuGetVoiceStartAddr"
+address = "0x80060308"
+image = "ENGINE3"
+library = "LIBSPU"
+size = 44
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtKeyOn"
+address = "0x80060334"
+image = "ENGINE3"
+library = "LIBSND"
+size = 924
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtKeyOff"
+address = "0x800606D0"
+image = "ENGINE3"
+library = "LIBSND"
+size = 280
+is_caller_target = false
+
+[[function]]
+name = "SsUtGetDetVVol"
+address = "0x800607E8"
+image = "ENGINE3"
+library = "LIBSND"
+size = 88
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtSetDetVVol"
+address = "0x80060840"
+image = "ENGINE3"
+library = "LIBSND"
+size = 108
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtGetVVol"
+address = "0x800608AC"
+image = "ENGINE3"
+library = "LIBSND"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "SsUtSetVVol"
+address = "0x80060938"
+image = "ENGINE3"
+library = "LIBSND"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "strncmp"
+address = "0x800609C4"
+image = "ENGINE3"
+library = "LIBC"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "__adddf3"
+address = "0x800609D4"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 896
+is_caller_target = true
+callers = ["OV2"]
+
+[[function]]
+name = "_add_mant_d"
+address = "0x80060D54"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 176
+is_caller_target = false
+
+[[function]]
+name = "_dbl_shift"
+address = "0x80060E04"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 200
+is_caller_target = false
+
+[[function]]
+name = "__fixdfsi"
+address = "0x80060ECC"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 256
+is_caller_target = true
+callers = ["OV2"]
+
+[[function]]
+name = "__floatsidf"
+address = "0x80060FCC"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 260
+is_caller_target = true
+callers = ["OV2"]
+
+[[function]]
+name = "_dbl_shift_us"
+address = "0x800610D0"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 200
+is_caller_target = false
+
+[[function]]
+name = "_mainasu"
+address = "0x80061198"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 116
+is_caller_target = false
+
+[[function]]
+name = "__muldf3"
+address = "0x8006120C"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 788
+is_caller_target = true
+callers = ["OV2"]
+
+[[function]]
+name = "_mul_mant_d"
+address = "0x80061520"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 240
+is_caller_target = false
+
+[[function]]
+name = "_err_math"
+address = "0x80061610"
+image = "ENGINE3"
+library = "LIBMATH"
+size = 112
+is_caller_target = false
+
+[[function]]
+name = "__main"
+address = "0x80038350"
+image = "TITLE"
+library = "2MBYTE.OBJ"
+size = 8
+is_caller_target = true
+callers = ["SCES_008.93", "ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "stup2"
+address = "0x80038358"
+image = "TITLE"
+library = "2MBYTE.OBJ"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "stup1"
+address = "0x8003837C"
+image = "TITLE"
+library = "2MBYTE.OBJ"
+size = 124
+is_caller_target = false
+
+[[function]]
+name = "stup0"
+address = "0x800383F8"
+image = "TITLE"
+library = "2MBYTE.OBJ"
+size = 120
+is_caller_target = false
+
+[[function]]
+name = "ScaleMatrix"
+address = "0x8006237C"
+image = "TITLE"
+library = "LIBGTE"
+size = 244
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetGeomOffset"
+address = "0x80062470"
+image = "TITLE"
+library = "LIBGTE"
+size = 32
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SetGeomScreen"
+address = "0x80062490"
+image = "TITLE"
+library = "LIBGTE"
+size = 16
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "RotMatrixYXZ"
+address = "0x800624A0"
+image = "TITLE"
+library = "LIBGTE"
+size = 656
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "_patch_gte"
+address = "0x80062730"
+image = "TITLE"
+library = "LIBGTE"
+size = 160
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "StSetRing"
+address = "0x800627D0"
+image = "TITLE"
+library = "LIBCD"
+size = 48
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "CdRead2"
+address = "0x80062800"
+image = "TITLE"
+library = "LIBCD"
+size = 148
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "StCdInterrupt2"
+address = "0x80062894"
+image = "TITLE"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "StClearRing"
+address = "0x800628B4"
+image = "TITLE"
+library = "LIBCD"
+size = 96
+is_caller_target = false
+
+[[function]]
+name = "StUnSetRing"
+address = "0x80062914"
+image = "TITLE"
+library = "LIBCD"
+size = 88
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "data_ready_callback"
+address = "0x8006296C"
+image = "TITLE"
+library = "LIBCD"
+size = 144
+is_caller_target = false
+
+[[function]]
+name = "StGetBackloc"
+address = "0x800629FC"
+image = "TITLE"
+library = "LIBCD"
+size = 96
+is_caller_target = false
+
+[[function]]
+name = "StSetStream"
+address = "0x80062A5C"
+image = "TITLE"
+library = "LIBCD"
+size = 136
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "StFreeRing"
+address = "0x80062AE4"
+image = "TITLE"
+library = "LIBCD"
+size = 184
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "init_ring_status"
+address = "0x80062B9C"
+image = "TITLE"
+library = "LIBCD"
+size = 60
+is_caller_target = false
+
+[[function]]
+name = "StGetNext"
+address = "0x80062BD8"
+image = "TITLE"
+library = "LIBCD"
+size = 196
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "StSetMask"
+address = "0x80062C9C"
+image = "TITLE"
+library = "LIBCD"
+size = 32
+is_caller_target = false
+
+[[function]]
+name = "StCdInterrupt"
+address = "0x80062CBC"
+image = "TITLE"
+library = "LIBCD"
+size = 2416
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "mem2mem"
+address = "0x8006362C"
+image = "TITLE"
+library = "LIBC"
+size = 52
+is_caller_target = false
+
+[[function]]
+name = "dma_execute"
+address = "0x80063660"
+image = "TITLE"
+library = "LIBC"
+size = 444
+is_caller_target = false
+
+[[function]]
+name = "open"
+address = "0x8006381C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "read"
+address = "0x8006382C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "write"
+address = "0x8006383C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "close"
+address = "0x8006384C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "format"
+address = "0x8006385C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "firstfile"
+address = "0x8006386C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "nextfile"
+address = "0x8006387C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "erase"
+address = "0x8006388C"
+image = "TITLE"
+library = "LIBAPI"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "SpuRGetAllKeysStatus"
+address = "0x8006389C"
+image = "TITLE"
+library = "LIBSPU"
+size = 208
+is_caller_target = false
+
+[[function]]
+name = "SpuGetAllKeysStatus"
+address = "0x8006396C"
+image = "TITLE"
+library = "LIBSPU"
+size = 136
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SpuGetVoiceStartAddr"
+address = "0x800639F4"
+image = "TITLE"
+library = "LIBSPU"
+size = 44
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtKeyOn"
+address = "0x80063A20"
+image = "TITLE"
+library = "LIBSND"
+size = 924
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtKeyOff"
+address = "0x80063DBC"
+image = "TITLE"
+library = "LIBSND"
+size = 280
+is_caller_target = false
+
+[[function]]
+name = "SsUtGetDetVVol"
+address = "0x80063ED4"
+image = "TITLE"
+library = "LIBSND"
+size = 88
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtSetDetVVol"
+address = "0x80063F2C"
+image = "TITLE"
+library = "LIBSND"
+size = 108
+is_caller_target = true
+callers = ["ENGINE1", "ENGINE3", "TITLE"]
+
+[[function]]
+name = "SsUtGetVVol"
+address = "0x80063F98"
+image = "TITLE"
+library = "LIBSND"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "SsUtSetVVol"
+address = "0x80064024"
+image = "TITLE"
+library = "LIBSND"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "strcat"
+address = "0x800640B0"
+image = "TITLE"
+library = "LIBC"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "rand"
+address = "0x800640C0"
+image = "TITLE"
+library = "LIBC"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "DecDCTReset"
+address = "0x800640D0"
+image = "TITLE"
+library = "LIBPRESS"
+size = 56
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "DecDCTGetEnv"
+address = "0x80064108"
+image = "TITLE"
+library = "LIBPRESS"
+size = 140
+is_caller_target = false
+
+[[function]]
+name = "DecDCTPutEnv"
+address = "0x80064194"
+image = "TITLE"
+library = "LIBPRESS"
+size = 156
+is_caller_target = false
+
+[[function]]
+name = "DecDCTBufSize"
+address = "0x80064230"
+image = "TITLE"
+library = "LIBPRESS"
+size = 12
+is_caller_target = false
+
+[[function]]
+name = "DecDCTin"
+address = "0x8006423C"
+image = "TITLE"
+library = "LIBPRESS"
+size = 124
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "DecDCTout"
+address = "0x800642B8"
+image = "TITLE"
+library = "LIBPRESS"
+size = 32
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "DecDCTinSync"
+address = "0x800642D8"
+image = "TITLE"
+library = "LIBPRESS"
+size = 60
+is_caller_target = false
+
+[[function]]
+name = "DecDCToutSync"
+address = "0x80064314"
+image = "TITLE"
+library = "LIBPRESS"
+size = 60
+is_caller_target = false
+
+[[function]]
+name = "DecDCTinCallback"
+address = "0x80064350"
+image = "TITLE"
+library = "LIBPRESS"
+size = 36
+is_caller_target = false
+
+[[function]]
+name = "DecDCToutCallback"
+address = "0x80064374"
+image = "TITLE"
+library = "LIBPRESS"
+size = 36
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "MDEC_reset"
+address = "0x80064398"
+image = "TITLE"
+library = "LIBPRESS"
+size = 252
+is_caller_target = false
+
+[[function]]
+name = "MDEC_in"
+address = "0x80064494"
+image = "TITLE"
+library = "LIBPRESS"
+size = 148
+is_caller_target = false
+
+[[function]]
+name = "MDEC_out"
+address = "0x80064528"
+image = "TITLE"
+library = "LIBPRESS"
+size = 144
+is_caller_target = false
+
+[[function]]
+name = "MDEC_in_sync"
+address = "0x800645B8"
+image = "TITLE"
+library = "LIBPRESS"
+size = 152
+is_caller_target = false
+
+[[function]]
+name = "MDEC_out_sync"
+address = "0x80064650"
+image = "TITLE"
+library = "LIBPRESS"
+size = 152
+is_caller_target = false
+
+[[function]]
+name = "MDEC_status"
+address = "0x800646E8"
+image = "TITLE"
+library = "LIBPRESS"
+size = 24
+is_caller_target = false
+
+[[function]]
+name = "timeout"
+address = "0x80064700"
+image = "TITLE"
+library = "LIBPRESS"
+size = 308
+is_caller_target = false
+
+[[function]]
+name = "DecDCTvlcSize"
+address = "0x80064834"
+image = "TITLE"
+library = "LIBPRESS"
+size = 48
+is_caller_target = false
+
+[[function]]
+name = "DecDCTvlc"
+address = "0x80064864"
+image = "TITLE"
+library = "LIBPRESS"
+size = 868
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "_card_info"
+address = "0x80064BC8"
+image = "TITLE"
+library = "LIBCARD"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "_card_load"
+address = "0x80064BD8"
+image = "TITLE"
+library = "LIBCARD"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "_card_read"
+address = "0x80064BE8"
+image = "TITLE"
+library = "LIBCARD"
+size = 16
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "_card_clear"
+address = "0x80064BF8"
+image = "TITLE"
+library = "LIBCARD"
+size = 56
+is_caller_target = true
+callers = ["TITLE"]
+
+[[function]]
+name = "_card_write"
+address = "0x80064C30"
+image = "TITLE"
+library = "LIBCARD"
+size = 16
+is_caller_target = false
+
+[[function]]
+name = "_new_card"
+address = "0x80064C40"
+image = "TITLE"
+library = "LIBCARD"
+size = 64
+is_caller_target = false
