@@ -212,3 +212,12 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
     - `draw_native_prim` testa recorte em `px`/`py` (ajustando por `(ctx->ofx - push_ofx)*4`, `(ctx->ofy - push_ofy)*4` caso o offset tenha mudado após o push) e, para `single_block`, chama diretamente `tex_cache_get`, `pal_cache_get`, `herc_tex_pass` e `herc_emit_tex_tri_i` sem passar por `draw_textured_poly`. Polígonos que cruzam mais de um bloco (`!single_block`) caem em `draw_textured_poly`.
 
 - F5b validada 24/11: registros nativos pre-calculados no push (bloco, coordenadas inteiras, cores, passes), desenho direto sem draw_textured_poly; 80046C54 nao precisou (so projeta e sombreia no scratchpad; os GT4 saem pela 800459D4). Desenho 38 -> 36 ms/quadro. Capturas 2500/3500: 0 pixels diferentes fora do medidor de FPS (tools: comparador cmp_png no scratchpad). Quadro na fase ~88-93 ms: desenho 36, logica ~52 (agora a maior parte). Restante do desenho: troca de estado ~9 ms (~389 cargas de TMEM/quadro por causa da VRAM em blocos), emissao ~8, cache ~2, caminho do guest (sprites/HUD/outras malhas, ~250 prims/quadro).
+
+- Medicao 24/11 apos F5b (perfil com HERC_PROF_GTE, fase do engine1): GTE emulada restante ~70 rtps + 14 rtpt por quadro (~1,1 ms); o grosso da GTE do engine1 ja e nativo. Quadro ~92 ms: atualizacao do jogo 800386E8 ~33 ms, desenho ~35 ms (dentro de 80038774), 8003E480 ~6,6 ms. VRAM estatica durante a fase (0 invalidacoes): o custo de textura por quadro e a troca de TMEM (~389 cargas/quadro), nao a VRAM em si.
+
+## 7. Proximos passos (estado em 24/11 ~16h)
+1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes). Falta identificar as funcoes produtoras (o AddPrim e inline; so 3 funcoes do engine1 chamam herc_AddPrim).
+2. F6: texturas. Opcao recomendada: modelo do Driver 2 (VRAM em RDRAM como atlas convertido na carga + microcodigo RSP que carrega janela/paleta na TMEM), ou conversao offline por manifesto de LoadImage. Libera ~1,3 MB e corta as ~389 cargas de TMEM por quadro feitas pela CPU.
+3. F4: GTE do engine3 e do titulo (31 + 19 funcoes) no mesmo padrao do engine1 (patch por PC + projecao float).
+4. F8 (fidelidade): audio esta mudo (libspu/libsnd stub) e filmes/XA pulados; pela ordem de prioridades do projeto isso e regressao de conteudo.
+5. Logica: 800386E8 (~33 ms) e o custo do codigo recompilado em si; candidatas a reescrita nativa por perfil interno.
