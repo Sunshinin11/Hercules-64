@@ -33,9 +33,9 @@ typedef struct CPUState {
 
 #include "herc_psyq.h"
 
-/* 2 MB guest RAM and 1 KB scratchpad stored as 32-bit native words */
-extern uint32_t g_n64_ram[0x200000 / 4];
-extern uint32_t g_n64_scratchpad[0x400 / 4];
+/* Single contiguous memory block: 2 MB guest RAM followed by 1 KB scratchpad (16-byte aligned) */
+extern uint32_t g_n64_ram[(0x200000 + 0x400) / 4];
+#define g_n64_scratchpad (&g_n64_ram[0x200000 / 4])
 
 /* Active engine and level overlay tracking:
  * g_n64_engine: 0 = none, 1 = ENGINE1, 2 = ENGINE3, 3 = TITLE
@@ -43,6 +43,16 @@ extern uint32_t g_n64_scratchpad[0x400 / 4];
  */
 extern uint32_t g_n64_engine;
 extern uint32_t g_n64_level;
+
+/* Trampoline depth, execution stack tracking, and diagnostic dumps */
+extern volatile int g_trampoline_depth;
+bool n64_images_on_stack(void);
+void n64_dump_trampoline_pcs(void);
+void n64_unload_overlay(void);
+
+/* Active image generation counters (for return guard) */
+extern uint32_t g_engine_generation;
+extern uint32_t g_overlay_generation;
 
 /* Direct overlay dispatch by region without CRC or byte-matching guards */
 int n64_overlay_dispatch(CPUState* cpu, uint32_t pc);
@@ -86,90 +96,67 @@ void n64_trap_bad_pc(uint32_t pc);
 
 /* --- Word-native memory accessors ---
  * Physical address p = addr & 0x1FFFFFFF:
- * - RAM: p < 0x00800000 (2 MB mirror, index p & 0x1FFFFF)
- * - Scratchpad: (p & 0xFFFFFC00) == 0x1F800000 (1 KB, index p & 0x3FF)
+ * - Scratchpad: bit 28 set -> g_n64_scratchpad[(p & 0x3FF) ...]
+ * - RAM: bit 28 clear -> g_n64_ram[(p & 0x1FFFFF) ...]
  * - Byte: addr ^ 3
  * - Halfword: addr ^ 2
+ * - Word: p & ~3
  */
 
-static inline uint8_t n64_mem_read_u8(uint32_t addr) {
+static inline __attribute__((always_inline)) uint8_t n64_mem_read_u8(uint32_t addr) {
     uint32_t p = addr & 0x1FFFFFFFu;
-    if (__builtin_expect(p < 0x00800000u, 1)) {
-        return ((const uint8_t*)g_n64_ram)[(p & 0x1FFFFFu) ^ 3u];
-    }
-    if (__builtin_expect((p & 0xFFFFFC00u) == 0x1F800000u, 0)) {
+    if (__builtin_expect((p & (1u << 28)) != 0, 0)) {
         return ((const uint8_t*)g_n64_scratchpad)[(p & 0x3FFu) ^ 3u];
     }
-    n64_mmio_trap(addr, 0, 0);
-    return 0;
+    return ((const uint8_t*)g_n64_ram)[(p & 0x1FFFFFu) ^ 3u];
 }
 
-static inline uint16_t n64_mem_read_u16(uint32_t addr) {
+static inline __attribute__((always_inline)) uint16_t n64_mem_read_u16(uint32_t addr) {
     uint32_t p = addr & 0x1FFFFFFFu;
-    if (__builtin_expect(p < 0x00800000u, 1)) {
-        return *(const uint16_t*)((const uint8_t*)g_n64_ram + ((p & 0x1FFFFFu) ^ 2u));
-    }
-    if (__builtin_expect((p & 0xFFFFFC00u) == 0x1F800000u, 0)) {
+    if (__builtin_expect((p & (1u << 28)) != 0, 0)) {
         return *(const uint16_t*)((const uint8_t*)g_n64_scratchpad + ((p & 0x3FFu) ^ 2u));
     }
-    n64_mmio_trap(addr, 0, 0);
-    return 0;
+    return *(const uint16_t*)((const uint8_t*)g_n64_ram + ((p & 0x1FFFFFu) ^ 2u));
 }
 
-static inline uint32_t n64_mem_read_u32(uint32_t addr) {
+static inline __attribute__((always_inline)) uint32_t n64_mem_read_u32(uint32_t addr) {
     uint32_t p = addr & 0x1FFFFFFFu;
-    if (__builtin_expect(p < 0x00800000u, 1)) {
-        return *(const uint32_t*)((const uint8_t*)g_n64_ram + (p & 0x1FFFFCu));
-    }
-    if (__builtin_expect((p & 0xFFFFFC00u) == 0x1F800000u, 0)) {
+    if (__builtin_expect((p & (1u << 28)) != 0, 0)) {
         return *(const uint32_t*)((const uint8_t*)g_n64_scratchpad + (p & 0x3FCu));
     }
-    n64_mmio_trap(addr, 0, 0);
-    return 0;
+    return *(const uint32_t*)((const uint8_t*)g_n64_ram + (p & 0x1FFFFCu));
 }
 
-static inline void n64_mem_write_u8(uint32_t addr, uint8_t val) {
+static inline __attribute__((always_inline)) void n64_mem_write_u8(uint32_t addr, uint8_t val) {
     uint32_t p = addr & 0x1FFFFFFFu;
-    if (__builtin_expect(p < 0x00800000u, 1)) {
-        ((uint8_t*)g_n64_ram)[(p & 0x1FFFFFu) ^ 3u] = val;
-        return;
-    }
-    if (__builtin_expect((p & 0xFFFFFC00u) == 0x1F800000u, 0)) {
+    if (__builtin_expect((p & (1u << 28)) != 0, 0)) {
         ((uint8_t*)g_n64_scratchpad)[(p & 0x3FFu) ^ 3u] = val;
         return;
     }
-    n64_mmio_trap(addr, 1, val);
+    ((uint8_t*)g_n64_ram)[(p & 0x1FFFFFu) ^ 3u] = val;
 }
 
-static inline void n64_mem_write_u16(uint32_t addr, uint16_t val) {
+static inline __attribute__((always_inline)) void n64_mem_write_u16(uint32_t addr, uint16_t val) {
     uint32_t p = addr & 0x1FFFFFFFu;
-    if (__builtin_expect(p < 0x00800000u, 1)) {
-        *(uint16_t*)((uint8_t*)g_n64_ram + ((p & 0x1FFFFFu) ^ 2u)) = val;
-        return;
-    }
-    if (__builtin_expect((p & 0xFFFFFC00u) == 0x1F800000u, 0)) {
+    if (__builtin_expect((p & (1u << 28)) != 0, 0)) {
         *(uint16_t*)((uint8_t*)g_n64_scratchpad + ((p & 0x3FFu) ^ 2u)) = val;
         return;
     }
-    n64_mmio_trap(addr, 1, val);
+    *(uint16_t*)((uint8_t*)g_n64_ram + ((p & 0x1FFFFFu) ^ 2u)) = val;
 }
 
-static inline void n64_mem_write_u32(uint32_t addr, uint32_t val) {
+static inline __attribute__((always_inline)) void n64_mem_write_u32(uint32_t addr, uint32_t val) {
     uint32_t p = addr & 0x1FFFFFFFu;
-    if (__builtin_expect(p < 0x00800000u, 1)) {
-        *(uint32_t*)((uint8_t*)g_n64_ram + (p & 0x1FFFFCu)) = val;
-        return;
-    }
-    if (__builtin_expect((p & 0xFFFFFC00u) == 0x1F800000u, 0)) {
+    if (__builtin_expect((p & (1u << 28)) != 0, 0)) {
         *(uint32_t*)((uint8_t*)g_n64_scratchpad + (p & 0x3FCu)) = val;
         return;
     }
-    n64_mmio_trap(addr, 1, val);
+    *(uint32_t*)((uint8_t*)g_n64_ram + (p & 0x1FFFFCu)) = val;
 }
 
 /* --- Unaligned memory access helpers (LWL/LWR/SWL/SWR) --- */
 
-static inline uint32_t n64_lwl(uint32_t addr, uint32_t rt) {
+static inline __attribute__((always_inline)) uint32_t n64_lwl(uint32_t addr, uint32_t rt) {
     uint32_t word = n64_mem_read_u32(addr & ~3u);
     switch (addr & 3u) {
         case 0: return (rt & 0x00FFFFFFu) | (word << 24);
@@ -179,7 +166,7 @@ static inline uint32_t n64_lwl(uint32_t addr, uint32_t rt) {
     }
 }
 
-static inline uint32_t n64_lwr(uint32_t addr, uint32_t rt) {
+static inline __attribute__((always_inline)) uint32_t n64_lwr(uint32_t addr, uint32_t rt) {
     uint32_t word = n64_mem_read_u32(addr & ~3u);
     switch (addr & 3u) {
         case 0: return word;
@@ -189,7 +176,7 @@ static inline uint32_t n64_lwr(uint32_t addr, uint32_t rt) {
     }
 }
 
-static inline void n64_swl(uint32_t addr, uint32_t rt) {
+static inline __attribute__((always_inline)) void n64_swl(uint32_t addr, uint32_t rt) {
     uint32_t aligned = addr & ~3u;
     uint32_t word = n64_mem_read_u32(aligned);
     switch (addr & 3u) {
@@ -201,7 +188,7 @@ static inline void n64_swl(uint32_t addr, uint32_t rt) {
     n64_mem_write_u32(aligned, word);
 }
 
-static inline void n64_swr(uint32_t addr, uint32_t rt) {
+static inline __attribute__((always_inline)) void n64_swr(uint32_t addr, uint32_t rt) {
     uint32_t aligned = addr & ~3u;
     uint32_t word = n64_mem_read_u32(aligned);
     switch (addr & 3u) {

@@ -6,9 +6,11 @@
 /* Minimal CPUState declaration to access registers during traps */
 extern CPUState* g_current_cpu;
 
-/* 2 MB guest RAM and 1 KB scratchpad (16-byte aligned) */
-uint32_t g_n64_ram[0x200000 / 4] __attribute__((aligned(16)));
-uint32_t g_n64_scratchpad[0x400 / 4] __attribute__((aligned(16)));
+/* Single memory block: 2 MB guest RAM followed by 1 KB scratchpad (16-byte aligned) */
+uint32_t g_n64_ram[(0x200000 + 0x400) / 4] __attribute__((aligned(16)));
+
+#undef g_n64_scratchpad
+uint32_t * const g_n64_scratchpad = &g_n64_ram[0x200000 / 4];
 
 void n64_mmio_trap(uint32_t addr, int is_write, uint32_t val) {
     HERR("[MMIO TRAP] %s addr=0x%08lX val=0x%08lX pc=0x%08lX ra=0x%08lX\n", is_write ? "WRITE" : "READ",

@@ -4,6 +4,32 @@
 #include "image_signatures.h"
 
 CPUState* g_current_cpu = NULL;
+volatile int g_trampoline_depth = 0;
+
+#define TRAMPOLINE_MAX_DEPTH 32
+static uint32_t s_trampoline_pcs[TRAMPOLINE_MAX_DEPTH];
+static uint32_t s_trampoline_engine_gen[TRAMPOLINE_MAX_DEPTH];
+static uint32_t s_trampoline_overlay_gen[TRAMPOLINE_MAX_DEPTH];
+
+void n64_dump_trampoline_pcs(void) {
+    HERR("[STACK] profundidade=%d niveis:", g_trampoline_depth);
+    for (int i = 0; i < g_trampoline_depth && i < TRAMPOLINE_MAX_DEPTH; i++) HERR(" %08lX", (unsigned long)s_trampoline_pcs[i]);
+    HERR("\n");
+}
+
+bool n64_images_on_stack(void) {
+    int count = g_trampoline_depth - 1;
+    if (count > TRAMPOLINE_MAX_DEPTH) {
+        count = TRAMPOLINE_MAX_DEPTH;
+    }
+    for (int i = 0; i < count; i++) {
+        uint32_t pc = s_trampoline_pcs[i];
+        if (pc >= 0x80038350u && pc < 0x80200000u) {
+            return true;
+        }
+    }
+    return false;
+}
 
 typedef struct {
     uint32_t tag; /* pc + 1 (0: empty) */
@@ -49,6 +75,9 @@ void n64_check_dirty_images(uint32_t pc) {
             if (g_n64_engine != matched->engine_id) {
                 n64_load_engine(matched->engine_id, pc);
                 g_n64_engine = matched->engine_id;
+                if (g_n64_level != 0) {
+                    n64_unload_overlay();
+                }
                 g_n64_level = 0;
                 n64_dispatch_cache_clear();
                 HLOG("[IMAGE SWITCH] Engine matched by signature: %s (engine=%lu) at PC=0x%08lX\n",
@@ -58,6 +87,7 @@ void n64_check_dirty_images(uint32_t pc) {
         } else {
             HERR("FATAL [IMAGE TRAP]: No signature match for engine at 0x80038350! PC=0x%08lX w0=0x%08lX w1=0x%08lX w2=0x%08lX w3=0x%08lX\n",
                    (unsigned long)pc, (unsigned long)w0, (unsigned long)w1, (unsigned long)w2, (unsigned long)w3);
+            for (int k = 0; k < 48; k++) HERR("[pad ..............................................................................................]\n");
             n64_trap_bad_pc(pc);
         }
     }
@@ -88,6 +118,7 @@ void n64_check_dirty_images(uint32_t pc) {
                    matched->name, (unsigned long)matched->level_id, (unsigned long)pc);
         } else {
             HERR("FATAL [IMAGE TRAP]: No signature match for level overlay! PC=0x%08lX\n", (unsigned long)pc);
+            for (int k = 0; k < 48; k++) HERR("[pad ..............................................................................................]\n");
             n64_trap_bad_pc(pc);
         }
     }
@@ -153,9 +184,21 @@ void herc_prof_dump(void) {
 void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
     g_current_cpu = cpu;
     cpu->pc = entry_pc;
+    int depth = g_trampoline_depth;
+    if (depth < TRAMPOLINE_MAX_DEPTH) {
+        s_trampoline_pcs[depth] = 0;
+        s_trampoline_engine_gen[depth] = 0;
+        s_trampoline_overlay_gen[depth] = 0;
+    }
+    g_trampoline_depth++;
 
     while (cpu->pc != 0 && cpu->pc != 0xDEADBEEFu) {
         uint32_t pc = cpu->pc;
+        if (depth < TRAMPOLINE_MAX_DEPTH) {
+            s_trampoline_pcs[depth] = 0;
+            s_trampoline_engine_gen[depth] = 0;
+            s_trampoline_overlay_gen[depth] = 0;
+        }
 #ifdef HERC_PROF
         { uint64_t now = (uint64_t)timer_ticks(); if (s_pf_prev) pf_fn_add(s_pf_prev, now - s_pf_last); s_pf_prev = pc; s_pf_last = now; s_pf_calls++; }
 #endif
@@ -169,15 +212,34 @@ void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
         if (__builtin_expect(s_engine_region_dirty || s_overlay_region_dirty, 0)) {
             n64_check_dirty_images(pc);
         }
+
         uint32_t slot = (pc >> 2) & (DISPATCH_CACHE_SLOTS - 1u);
+
+        if (depth < TRAMPOLINE_MAX_DEPTH) {
+            s_trampoline_pcs[depth] = pc;
+            s_trampoline_engine_gen[depth] = g_engine_generation;
+            s_trampoline_overlay_gen[depth] = g_overlay_generation;
+        }
 
         if (__builtin_expect(s_dispatch_cache[slot].tag == pc + 1u, 1)) {
             if (s_dispatch_cache[slot].is_overlay) {
-                if (__builtin_expect(n64_overlay_dispatch(cpu, pc), 1))
+                if (__builtin_expect(n64_overlay_dispatch(cpu, pc), 1)) {
+                    if (depth < TRAMPOLINE_MAX_DEPTH) {
+                        s_trampoline_pcs[depth] = 0;
+                        s_trampoline_engine_gen[depth] = 0;
+                        s_trampoline_overlay_gen[depth] = 0;
+                    }
                     continue;
+                }
             } else {
-                if (__builtin_expect(psx_dispatch_game_compiled(cpu, pc), 1))
+                if (__builtin_expect(psx_dispatch_game_compiled(cpu, pc), 1)) {
+                    if (depth < TRAMPOLINE_MAX_DEPTH) {
+                        s_trampoline_pcs[depth] = 0;
+                        s_trampoline_engine_gen[depth] = 0;
+                        s_trampoline_overlay_gen[depth] = 0;
+                    }
                     continue;
+                }
             }
         }
 
@@ -190,20 +252,42 @@ void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
         if (psx_dispatch_game_compiled(cpu, pc)) {
             s_dispatch_cache[slot].tag = pc + 1u;
             s_dispatch_cache[slot].is_overlay = 0;
+            if (depth < TRAMPOLINE_MAX_DEPTH) {
+                s_trampoline_pcs[depth] = 0;
+                s_trampoline_engine_gen[depth] = 0;
+                s_trampoline_overlay_gen[depth] = 0;
+            }
             continue;
         }
 
         if (n64_overlay_dispatch(cpu, pc)) {
             s_dispatch_cache[slot].tag = pc + 1u;
             s_dispatch_cache[slot].is_overlay = 1;
+            if (depth < TRAMPOLINE_MAX_DEPTH) {
+                s_trampoline_pcs[depth] = 0;
+                s_trampoline_engine_gen[depth] = 0;
+                s_trampoline_overlay_gen[depth] = 0;
+            }
             continue;
         }
 
         /* Not found anywhere */
-        HLOG("FATAL: Target PC 0x%08lX not found in dispatch!\n", (unsigned long)pc);
+        if (depth < TRAMPOLINE_MAX_DEPTH) {
+            s_trampoline_pcs[depth] = 0;
+            s_trampoline_engine_gen[depth] = 0;
+            s_trampoline_overlay_gen[depth] = 0;
+        }
+        HERR("FATAL: Target PC 0x%08lX not found in dispatch!\n", (unsigned long)pc);
+        for (int k = 0; k < 48; k++) HERR("[pad ..............................................................................................]\n");
         n64_trap_bad_pc(pc);
         break;
     }
+    if (depth < TRAMPOLINE_MAX_DEPTH) {
+        s_trampoline_pcs[depth] = 0;
+        s_trampoline_engine_gen[depth] = 0;
+        s_trampoline_overlay_gen[depth] = 0;
+    }
+    g_trampoline_depth--;
 }
 
 void call_by_address(CPUState* cpu, uint32_t addr) {
@@ -213,6 +297,39 @@ void call_by_address(CPUState* cpu, uint32_t addr) {
     n64_run_trampoline(cpu, addr);
     cpu->gpr[31] = old_ra;
     cpu->pc = old_pc;
+
+    int caller_level = g_trampoline_depth - 1;
+    if (caller_level >= 0 && caller_level < TRAMPOLINE_MAX_DEPTH) {
+        uint32_t caller_pc = s_trampoline_pcs[caller_level];
+        if (caller_pc >= 0x80038350u) {
+            uint32_t overlay_base = (g_n64_engine == 1) ? HERC_ENGINE1_LEVEL_BASE :
+                                    (g_n64_engine == 2) ? HERC_ENGINE3_LEVEL_BASE :
+                                    0x80080000u;
+            if (caller_pc < overlay_base) {
+                uint32_t recorded_gen = s_trampoline_engine_gen[caller_level];
+                if (recorded_gen != g_engine_generation) {
+                    HERR("FATAL [DSO]: retorno para imagem fechada! pc=0x%08lX (nivel %d), geracao gravada=%lu, atual=%lu\n",
+                         (unsigned long)caller_pc, caller_level,
+                         (unsigned long)recorded_gen, (unsigned long)g_engine_generation);
+                    for (int k = 0; k < 48; k++) {
+                        HERR("[pad ..............................................................................................]\n");
+                    }
+                    n64_trap_bad_pc(caller_pc);
+                }
+            } else {
+                uint32_t recorded_gen = s_trampoline_overlay_gen[caller_level];
+                if (recorded_gen != g_overlay_generation) {
+                    HERR("FATAL [DSO]: retorno para imagem fechada! pc=0x%08lX (nivel %d), geracao gravada=%lu, atual=%lu\n",
+                         (unsigned long)caller_pc, caller_level,
+                         (unsigned long)recorded_gen, (unsigned long)g_overlay_generation);
+                    for (int k = 0; k < 48; k++) {
+                        HERR("[pad ..............................................................................................]\n");
+                    }
+                    n64_trap_bad_pc(caller_pc);
+                }
+            }
+        }
+    }
 }
 
 /* Runtime hooks required by recompiled code */

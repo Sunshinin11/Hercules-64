@@ -15,6 +15,7 @@ typedef struct {
     const char *name;
     const char *path;
     const char *symbol;
+    uint32_t min_heap;
 } DsoImageInfo;
 
 typedef struct {
@@ -24,40 +25,69 @@ typedef struct {
     const char *name;
 } DsoSlot;
 
+uint32_t g_engine_generation = 0;
+uint32_t g_overlay_generation = 0;
+static uint32_t s_generation_counter = 0;
+
+static inline void n64_log_flush_pad(void) {
+    for (int k = 0; k < 48; k++) {
+        HERR("[pad ..............................................................................................]\n");
+    }
+}
+
 static const DsoImageInfo k_engine_info[] = {
-    [0] = { NULL, NULL, NULL },
-    [1] = { "overlays_engine1", "rom:/overlays_engine1.dso", "n64_dispatch_engine1" },
-    [2] = { "overlays_engine3", "rom:/overlays_engine3.dso", "n64_dispatch_engine3" },
-    [3] = { "overlays_title",   "rom:/overlays_title.dso",   "n64_dispatch_title" },
+    [0] = { NULL, NULL, NULL, 0 },
+    [1] = { "overlays_engine1", "rom:/overlays_engine1.dso", "n64_dispatch_engine1", 2000000u },
+    [2] = { "overlays_engine3", "rom:/overlays_engine3.dso", "n64_dispatch_engine3", 1500000u },
+    [3] = { "overlays_title",   "rom:/overlays_title.dso",   "n64_dispatch_title",   2000000u },
 };
 #define NUM_ENGINE_INFOS ((uint32_t)(sizeof(k_engine_info) / sizeof(k_engine_info[0])))
 
 static const DsoImageInfo k_overlay_info[] = {
-    [0]  = { NULL, NULL, NULL },
-    [1]  = { "overlays_ov1",  "rom:/overlays_ov1.dso",  "n64_dispatch_ov1" },
-    [2]  = { "overlays_ov2",  "rom:/overlays_ov2.dso",  "n64_dispatch_ov2" },
-    [3]  = { "overlays_ov3",  "rom:/overlays_ov3.dso",  "n64_dispatch_ov3" },
-    [4]  = { "overlays_ov4",  "rom:/overlays_ov4.dso",  "n64_dispatch_ov4" },
-    [5]  = { "overlays_ov5",  "rom:/overlays_ov5.dso",  "n64_dispatch_ov5" },
-    [6]  = { "overlays_ov6",  "rom:/overlays_ov6.dso",  "n64_dispatch_ov6" },
-    [7]  = { "overlays_ov7",  "rom:/overlays_ov7.dso",  "n64_dispatch_ov7" },
-    [8]  = { "overlays_ov8",  "rom:/overlays_ov8.dso",  "n64_dispatch_ov8" },
-    [9]  = { "overlays_ov9",  "rom:/overlays_ov9.dso",  "n64_dispatch_ov9" },
-    [10] = { "overlays_ov10", "rom:/overlays_ov10.dso", "n64_dispatch_ov10" },
-    [11] = { "overlays_ov11", "rom:/overlays_ov11.dso", "n64_dispatch_ov11" },
+    [0]  = { NULL, NULL, NULL, 0 },
+    [1]  = { "overlays_ov1",  "rom:/overlays_ov1.dso",  "n64_dispatch_ov1",  300000u },
+    [2]  = { "overlays_ov2",  "rom:/overlays_ov2.dso",  "n64_dispatch_ov2",  300000u },
+    [3]  = { "overlays_ov3",  "rom:/overlays_ov3.dso",  "n64_dispatch_ov3",  300000u },
+    [4]  = { "overlays_ov4",  "rom:/overlays_ov4.dso",  "n64_dispatch_ov4",  300000u },
+    [5]  = { "overlays_ov5",  "rom:/overlays_ov5.dso",  "n64_dispatch_ov5",  300000u },
+    [6]  = { "overlays_ov6",  "rom:/overlays_ov6.dso",  "n64_dispatch_ov6",  300000u },
+    [7]  = { "overlays_ov7",  "rom:/overlays_ov7.dso",  "n64_dispatch_ov7",  300000u },
+    [8]  = { "overlays_ov8",  "rom:/overlays_ov8.dso",  "n64_dispatch_ov8",  300000u },
+    [9]  = { "overlays_ov9",  "rom:/overlays_ov9.dso",  "n64_dispatch_ov9",  300000u },
+    [10] = { "overlays_ov10", "rom:/overlays_ov10.dso", "n64_dispatch_ov10", 300000u },
+    [11] = { "overlays_ov11", "rom:/overlays_ov11.dso", "n64_dispatch_ov11", 300000u },
 };
 #define NUM_OVERLAY_INFOS ((uint32_t)(sizeof(k_overlay_info) / sizeof(k_overlay_info[0])))
 
-/* Two slots per image type: current and previous (deferred unload) */
+/* Single active slot per image type */
 static DsoSlot s_engine_curr = {0};
-static DsoSlot s_engine_prev = {0};
-
 static DsoSlot s_overlay_curr = {0};
-static DsoSlot s_overlay_prev = {0};
 
-static void load_dso_slot(DsoSlot *curr, DsoSlot *prev, uint32_t id, const DsoImageInfo *info, uint32_t pc) {
+static void close_dso_slot(DsoSlot *slot) {
+    if (slot->handle != NULL) {
+        void *handle = slot->handle;
+        const char *name = slot->name;
+        memset(slot, 0, sizeof(*slot));
+        if (dlclose(handle) != 0) {
+            HERR("WARNING [DSO]: dlclose failed for %s: %s\n", name, dlerror());
+        }
+        heap_stats_t heap_stats;
+        sys_get_heap_stats(&heap_stats);
+        HERR("[IMG] fechada %s, heap livre %d\n", name, heap_stats.free);
+    }
+}
+
+void n64_unload_overlay(void) {
+    if (s_overlay_curr.handle != NULL) {
+        close_dso_slot(&s_overlay_curr);
+        g_overlay_generation = ++s_generation_counter;
+    }
+}
+
+static void load_dso_slot(DsoSlot *curr, uint32_t id, const DsoImageInfo *info, uint32_t pc, bool is_engine) {
     if (!info || !info->path) {
         HERR("FATAL [DSO]: Invalid image id %lu at PC=0x%08lX\n", (unsigned long)id, (unsigned long)pc);
+        n64_log_flush_pad();
         n64_trap_bad_pc(pc);
         return;
     }
@@ -68,38 +98,34 @@ static void load_dso_slot(DsoSlot *curr, DsoSlot *prev, uint32_t id, const DsoIm
         return;
     }
 
-    /* 2. If requested image is in prev, swap curr and prev (both remain loaded) */
-    if (prev->handle != NULL && prev->id == id) {
-        DsoSlot tmp = *curr;
-        *curr = *prev;
-        *prev = tmp;
-        HLOG("[DSO] Reused %s by swapping from previous slot\n", curr->name);
-        return;
-    }
-
-    /* 3. New DSO needed. Close previous slot if it was occupied. */
-    if (prev->handle != NULL) {
-        HLOG("[DSO] Closing previous image %s\n", prev->name);
-        if (dlclose(prev->handle) != 0) {
-            HERR("WARNING [DSO]: dlclose failed for %s: %s\n", prev->name, dlerror());
+    /* 2. Close current image immediately before dlopen of the new one */
+    if (curr->handle != NULL) {
+        if (n64_images_on_stack()) {
+            HERR("[IMG] %s sobrescrita (codigo de imagem na pilha)\n", curr->name);
+            n64_dump_trampoline_pcs();
         }
-        memset(prev, 0, sizeof(*prev));
+        close_dso_slot(curr);
     }
-
-    /* Move current to previous slot */
-    *prev = *curr;
-    memset(curr, 0, sizeof(*curr));
 
     /* Heap measurement before load */
     heap_stats_t heap_stats;
     sys_get_heap_stats(&heap_stats);
     int heap_before = heap_stats.free;
 
+    /* Verify sufficient heap before attempting dlopen */
+    if (info->min_heap != 0 && heap_before < (int)info->min_heap) {
+        /* limite aproximado: so avisa (o erro real, se houver, vem do dlopen) */
+        HERR("WARNING [DSO]: pouco heap para '%s': livre=%d, estimado=%lu (PC=0x%08lX)\n",
+             info->path, heap_before, (unsigned long)info->min_heap, (unsigned long)pc);
+        n64_log_flush_pad();
+    }
+
     /* Load DSO from DragonFS */
     void *handle = dlopen(info->path, RTLD_LOCAL);
     if (!handle) {
-        HERR("FATAL [DSO]: dlopen failed for '%s': %s (PC=0x%08lX)\n",
-             info->path, dlerror(), (unsigned long)pc);
+        HERR("FATAL [DSO]: dlopen failed for '%s': %s (PC=0x%08lX, heap_free=%d)\n",
+             info->path, dlerror(), (unsigned long)pc, heap_before);
+        n64_log_flush_pad();
         n64_trap_bad_pc(pc);
         return;
     }
@@ -109,6 +135,7 @@ static void load_dso_slot(DsoSlot *curr, DsoSlot *prev, uint32_t id, const DsoIm
     if (!fn) {
         HERR("FATAL [DSO]: dlsym failed for '%s' in '%s': %s (PC=0x%08lX)\n",
              info->symbol, info->path, dlerror(), (unsigned long)pc);
+        n64_log_flush_pad();
         dlclose(handle);
         n64_trap_bad_pc(pc);
         return;
@@ -125,26 +152,33 @@ static void load_dso_slot(DsoSlot *curr, DsoSlot *prev, uint32_t id, const DsoIm
     curr->dispatch = fn;
     curr->id = id;
     curr->name = info->name;
+    if (is_engine) {
+        g_engine_generation = ++s_generation_counter;
+    } else {
+        g_overlay_generation = ++s_generation_counter;
+    }
 }
 
 void n64_load_engine(uint32_t engine_id, uint32_t pc) {
     if (engine_id == 0 || engine_id >= NUM_ENGINE_INFOS || !k_engine_info[engine_id].path) {
         HERR("FATAL [DSO]: Unknown engine_id=%lu at PC=0x%08lX\n",
              (unsigned long)engine_id, (unsigned long)pc);
+        n64_log_flush_pad();
         n64_trap_bad_pc(pc);
         return;
     }
-    load_dso_slot(&s_engine_curr, &s_engine_prev, engine_id, &k_engine_info[engine_id], pc);
+    load_dso_slot(&s_engine_curr, engine_id, &k_engine_info[engine_id], pc, true);
 }
 
 void n64_load_overlay(uint32_t level_id, uint32_t pc) {
     if (level_id == 0 || level_id >= NUM_OVERLAY_INFOS || !k_overlay_info[level_id].path) {
         HERR("FATAL [DSO]: Unknown level_id=%lu at PC=0x%08lX\n",
              (unsigned long)level_id, (unsigned long)pc);
+        n64_log_flush_pad();
         n64_trap_bad_pc(pc);
         return;
     }
-    load_dso_slot(&s_overlay_curr, &s_overlay_prev, level_id, &k_overlay_info[level_id], pc);
+    load_dso_slot(&s_overlay_curr, level_id, &k_overlay_info[level_id], pc, false);
 }
 
 int n64_overlay_dispatch(CPUState *cpu, uint32_t pc) {

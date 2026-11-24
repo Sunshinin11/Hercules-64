@@ -130,4 +130,25 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
     - Empacotamento de `hercules_n64.dfs` com os 14 DSOs e incorporação do ELF, DFS e MSYM na ROM final `hercules_n64.z64`.
 
 
-- F1 validada 24/11: ELF residente .text 3,69 MB -> 410 KB. Heap livre: 3,83 MB no boot; 2,28 MB com o titulo; 0,59 MB com engine1+ov1+titulo retido (titulo ocupa 1,55 MB e engine1 1,37 MB carregados, mais que o .text). 254 s no Ares sem trap; FPS igual a base (inicio da fase 6-9, depois 9-11). Pendente F1b: liberar a imagem anterior num ponto seguro (trampolim sem aninhamento).
+- F1 validada 24/11: ELF residente .text 3,69 MB -> 410 KB. Heap livre: 3,83 MB no boot; 2,28 MB com o titulo; 0,59 MB com engine1+ov1+titulo retido (titulo ocupa 1,55 MB e engine1 1,37 MB carregados, mais que o .text). 254 s no Ares sem trap; FPS igual a base (inicio da fase 6-9, depois 9-11).
+
+### F1b – Fechamento imediato de imagem sobrescrita e guarda de retorno por geração
+- **Implementação**:
+  - Diagnóstico com `n64_dump_trampoline_pcs`: na troca `overlays_title` -> `overlays_engine1`, a pilha de níveis do trampolim continha `8001305C` (base) -> `80038358` (main do título, suspenso) -> `8001305C` (carregador do executável base). O título invoca o carregador base, que lê `engine1` do disco por cima da região `0x80038350` (onde estava o código do título) e executa `Exec`. No PS1 o quadro do título está morto (seu código foi fisicamente sobrescrito em RAM).
+  - Fechamento imediato: uma imagem cuja região foi sobrescrita por outra imagem da mesma região é fechada imediatamente via `dlclose` em `load_dso_slot` e `n64_unload_overlay` antes do `dlopen` da nova imagem. Foram removidos o slot anterior retido (`prev`), a lista/flag de pendência (`g_dso_close_pending`) e a checagem no laço do trampolim. Com isso, os ~2,25 MB de memória são liberados antes da nova alocação, deixando o heap livre em ~3,78 MB.
+  - Guarda de geração crescente:
+    - Cada imagem carregada recebe um número de geração sequencial (`g_engine_generation` e `g_overlay_generation`).
+    - Em `n64_run_trampoline`, além de `s_trampoline_pcs`, são gravadas por nível as gerações ativas da engine e do overlay no momento exato do despacho (`s_trampoline_engine_gen` e `s_trampoline_overlay_gen`, tamanho 32 com bounds check).
+    - Em `call_by_address`, após o retorno do trampolim aninhado: se o nível externo chamador tiver `pc >= 0x80038350` e a geração gravada for diferente da geração atual da região correspondente (engine para `pc < overlay_base`, overlay para `pc >= overlay_base`), emite `HERR` com `FATAL [DSO]: retorno para imagem fechada!`, descarrega 48 linhas de enchimento `[pad ....]` e aciona `n64_trap_bad_pc`.
+  - Preservadas as funções de diagnóstico (`n64_dump_trampoline_pcs`), verificação de `min_heap` antes de `dlopen`, e descarga com padding de 48 linhas em erros fatais.
+
+### F2 – Memória sem emulação de faixa (bloco contíguo e acessores inline)
+- **Implementação**:
+  - Bloco contíguo unificado em `port/n64/src/mem.c`: `g_n64_ram[(0x200000 + 0x400) / 4]` alinhado a 16 bytes (2 MB de RAM do guest seguidos diretamente por 1 KB de scratchpad).
+  - Em `port/n64/include/n64_rt.h`, `g_n64_scratchpad` foi definido como macro apontando para o fim da RAM (`&g_n64_ram[0x200000 / 4]`) e mantido como símbolo ponteiro const em `mem.c` para compatibilidade com código nativo e símbolos DSO.
+  - Mapeamento direto de endereço sem teste de faixa e sem `n64_mmio_trap`: `p = addr & 0x1FFFFFFF`. Teste único do bit 28 (`p & (1u << 28)`) com `__builtin_expect(..., 0)` para desviar ao scratchpad `[(p & 0x3FF) ...]`; caso contrário, acessa RAM `[(p & 0x1FFFFF) ...]`.
+  - Preservadas as trocas de byte (`^3` para u8, `^2` para u16) e alinhamento de 32 bits (`& ~3` / `0x1FFFFC`).
+  - Todos os 6 acessores (`n64_mem_read/write_u8/u16/u32`) e as 4 funções de acesso desalinhado (`n64_lwl`, `n64_lwr`, `n64_swl`, `n64_swr`) foram marcados com `__attribute__((always_inline))`, garantindo expansão inline completa pelo GCC mesmo sob `-Os` e eliminando ~15.600 chamadas de função por quadro.
+  - `n64_mmio_trap` permanece implementado e declarado caso outras camadas precisem dele.
+
+- F1b+F2 validadas 24/11: acessos a memoria do guest inline (always_inline), sem teste de faixa nem trap; RAM+scratchpad em bloco unico. Troca de imagem fecha a imagem sobrescrita antes do dlopen (o titulo chama o carregador do executavel base, que grava o engine1 por cima dele: quadro morto, como no PS1), com guarda de geracao no retorno do call_by_address. Carga: titulo 2,25 MB, engine1 1,99 MB, ov1 0,45 MB; heap livre na fase 1,33 MB. 254 s sem trap; FPS inicio da fase 8-10 (antes 6-9), depois 10-11.
