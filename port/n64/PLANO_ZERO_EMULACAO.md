@@ -187,3 +187,17 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
     - Bloco `END`: reporta em `stderr` o total de funções convertidas, funções mantidas intactas e o número de pontos de sincronização por imagem.
 
 - F3b validada 24/11: registradores do guest em variaveis locais (tools/local_regs.awk): engine1 8792/8913 funcoes, titulo 11405/11579, engine3 7002/7079. 251 s sem trap. FPS sem mudanca mensuravel (inicio 9-10, depois 11-12): o restrict ja dava quase o mesmo. Heap na fase 1,12 MB.
+
+### F5a – Desenho nativo das malhas do engine1 (OT nativa)
+- **Implementação**:
+  - `include/herc_native_mesh.h`: definido `HercNativePrim` (`x[4]`, `y[4]`, `tpage`, `clut`, `u[4]`, `v[4]`, `colors[4][3]`, `n_verts`, `code`, e `guest_addr` sob `-DHERC_NATIVE_OT_CHECK`), declaração de `herc_native_ot_push` e helpers inline `herc_native_mesh_ft4` / `herc_native_mesh_gt4` (compartilhando `herc_native_mesh_fill_prim_uv_xy`).
+  - `src/psyq/libgpu.c`:
+    - Pool fixo por quadro (`NATIVE_OT_POOL_SIZE = 2048`) e tabela hash aberta (`NATIVE_OT_HASH_SIZE = 4096`) com bitset de presença de 512 bytes (`s_ot_present`), faixa `[s_ot_min_key, s_ot_max_key]` e contador de geração (`s_ot_gen`), ligando cada slot da OT do guest a uma lista LIFO em `s_ot_next`. Se o pool encher, emite `HERR` uma única vez e cai no caminho do guest.
+    - Em `herc_DrawOTag`, ao visitar cada nó do guest, `native_ot_take(p_addr)` retira a lista nativa do slot e `draw_native_prim` desenha os registros via `draw_textured_poly` (aplicando `s_cur_drawenv.ofs` e atualizando `s_prim_hist` / `s_prims_since_present`, sem ler pacotes da RAM do guest) **antes** de seguir para `next`. Ao final de `herc_DrawOTag` (se desenhou registros nativos) e em `herc_ClearOTag`/`herc_ClearOTagR` (quando o intervalo limpo sobrepõe `[s_ot_min_key, s_ot_max_key]`), `native_ot_reset` esvazia o pool.
+    - Modo `-DHERC_NATIVE_OT_CHECK`: `herc_native_ot_push` insere o registro nativo e retorna `false` para que `800459D4` também grave e ligue o pacote no guest; `herc_DrawOTag` compara campo a campo cada registro nativo com o pacote correspondente na cadeia do mesmo slot e imprime o total de verificações e divergências por `HERR` a cada 300 quadros.
+    - Contadores `HERC_PROF`: `pf_ot_native` e `pf_ot_guest` impressos no resumo de 10 quadros (`[PROF] ot/quadro`).
+  - `tools/engine1-native.awk` e `Makefile`:
+    - Patch por PC em `800459D4` nos pontos `0x80045D08` (`POLY_FT4`) e `0x80045E74` (`POLY_GT4`) antes do `direct_calls.awk` e `local_regs.awk`, desviando para `block_80045DB4` / `block_80045F58` quando `herc_native_ot_push` aceita o registro (mantendo o avanço do ponteiro de buffer `r7`/`r8` e a gravação final em `0x800748AC`) e caindo no caminho original do guest se o pool encher ou sob `-DHERC_NATIVE_OT_CHECK`. (`80046C54` apenas projeta vértices/cores no scratchpad e não gera pacotes nem toca a OT).
+    - `$(BUILD_DIR)/psyq/libgpu.o` depende agora de `include/herc_native_mesh.h`.
+
+- F5a validada 24/11: malhas 800459D4 (FT4/GT4) do engine1 gravam registros numa OT nativa por slot (sem pacote PS1 nem ligacao na OT do guest); DrawOTag desenha os registros do slot ao visitar o no. Perfil: 436 poligonos/quadro pela OT nativa, 248 pelo caminho antigo (sprites, HUD, outras malhas); desenho 45 -> 38 ms/quadro. Capturas dos quadros 2500 e 3500 identicas bit a bit as da F3b. 313 s sem trap. Bss +140 KB (pool/hash), heap na fase 0,98 MB. Diagnostico antigo do quadro 541 agora so com -DHERC_DIAG; perfil ganhou histograma de primitivas, tamanhos e partes do desenho.

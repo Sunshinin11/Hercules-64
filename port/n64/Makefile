@@ -102,6 +102,8 @@ $(BUILD_DIR)/src/%.o: $(SRC_DIR)/%.c
 	@echo "    [CC] $<"
 	$(N64_CC) $(N64_CFLAGS) -c $< -o $@
 
+$(BUILD_DIR)/psyq/libgpu.o: include/herc_native_mesh.h
+
 $(BUILD_DIR)/psyq/%.o: $(PSYQ_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"

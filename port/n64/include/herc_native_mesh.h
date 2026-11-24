@@ -33,4 +33,101 @@ static inline void herc_resume_triangle(CPUState *cpu, uint32_t xy[3]) {
     xy[2] = n64_mem_read_u32(points + ((face >> 9) & 0x1F8u));
 }
 
+typedef struct {
+    int16_t x[4];
+    int16_t y[4];
+    uint16_t tpage;
+    uint16_t clut;
+    uint8_t u[4];
+    uint8_t v[4];
+    uint8_t colors[4][3];
+    uint8_t n_verts;
+    uint8_t code;
+#ifdef HERC_NATIVE_OT_CHECK
+    uint32_t guest_addr;
+#endif
+} HercNativePrim;
+
+bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p);
+
+static inline void herc_native_mesh_fill_prim_uv_xy(HercNativePrim *prim,
+                                                   uint32_t xy0, uint32_t xy1,
+                                                   uint32_t xy2, uint32_t xy3,
+                                                   uint32_t flags, uint32_t w1,
+                                                   uint32_t clut_hi, uint32_t tpl_base) {
+    prim->n_verts = 4;
+    prim->x[0] = (int16_t)xy0; prim->y[0] = (int16_t)(xy0 >> 16);
+    prim->x[1] = (int16_t)xy1; prim->y[1] = (int16_t)(xy1 >> 16);
+    prim->x[2] = (int16_t)xy2; prim->y[2] = (int16_t)(xy2 >> 16);
+    prim->x[3] = (int16_t)xy3; prim->y[3] = (int16_t)(xy3 >> 16);
+
+    if (flags & 0x80u) {
+        uint8_t u = (uint8_t)w1;
+        prim->u[0] = u; prim->u[1] = u; prim->u[2] = u; prim->u[3] = u;
+        prim->v[0] = 0xFFu; prim->v[1] = 0xFFu; prim->v[2] = 0xFFu; prim->v[3] = 0xFFu;
+        prim->clut = (uint16_t)(clut_hi >> 16);
+        prim->tpage = 0x009Cu;
+    } else {
+        uint32_t tpl = tpl_base + (w1 & 0xFFFFu);
+        uint32_t t0 = n64_mem_read_u32(tpl) | clut_hi;
+        uint32_t t1 = n64_mem_read_u32(tpl + 4);
+        uint32_t t2 = n64_mem_read_u32(tpl + 8);
+        prim->u[0] = (uint8_t)t0;         prim->v[0] = (uint8_t)(t0 >> 8);
+        prim->clut = (uint16_t)(t0 >> 16);
+        prim->u[1] = (uint8_t)t1;         prim->v[1] = (uint8_t)(t1 >> 8);
+        prim->tpage = (uint16_t)(t1 >> 16);
+        prim->u[2] = (uint8_t)t2;         prim->v[2] = (uint8_t)(t2 >> 8);
+        prim->u[3] = (uint8_t)(t2 >> 16); prim->v[3] = (uint8_t)(t2 >> 24);
+    }
+}
+
+static inline bool herc_native_mesh_ft4(uint32_t xy0, uint32_t xy1, uint32_t xy2, uint32_t xy3,
+                                        uint32_t flags, uint32_t p, uint32_t rgb_code,
+                                        uint32_t face_ptr, uint32_t clut_hi,
+                                        uint32_t tpl_base, uint32_t ot_base) {
+    uint32_t w1 = n64_mem_read_u32(face_ptr + 4);
+    uint32_t ot_slot = ot_base - ((w1 >> 24) << 2);
+    uint32_t hdr = rgb_code | ((flags & 0x20u) << 20);
+
+    HercNativePrim prim;
+    prim.colors[0][0] = (uint8_t)hdr;
+    prim.colors[0][1] = (uint8_t)(hdr >> 8);
+    prim.colors[0][2] = (uint8_t)(hdr >> 16);
+    prim.code = (uint8_t)(hdr >> 24);
+    herc_native_mesh_fill_prim_uv_xy(&prim, xy0, xy1, xy2, xy3, flags, w1, clut_hi, tpl_base);
+#ifdef HERC_NATIVE_OT_CHECK
+    prim.guest_addr = p;
+#else
+    (void)p;
+#endif
+    return herc_native_ot_push(ot_slot, &prim);
+}
+
+static inline bool herc_native_mesh_gt4(uint32_t xy0, uint32_t xy1, uint32_t xy2, uint32_t v3_ptr,
+                                        uint32_t flags, uint32_t v0_ptr, uint32_t p,
+                                        uint32_t v1_ptr, uint32_t v2_ptr, uint32_t face_ptr,
+                                        uint32_t clut_hi, uint32_t tpl_base, uint32_t ot_base) {
+    uint32_t xy3 = n64_mem_read_u32(v3_ptr);
+    uint32_t c0 = n64_mem_read_u32(v0_ptr + 4);
+    uint32_t c1 = n64_mem_read_u32(v1_ptr + 4);
+    uint32_t c2 = n64_mem_read_u32(v2_ptr + 4);
+    uint32_t c3 = n64_mem_read_u32(v3_ptr + 4);
+    uint32_t w1 = n64_mem_read_u32(face_ptr + 4);
+    uint32_t ot_slot = ot_base - ((w1 >> 24) << 2);
+
+    HercNativePrim prim;
+    prim.code = (uint8_t)((c0 >> 24) | 0x3Cu | ((flags & 0x20u) >> 4));
+    prim.colors[0][0] = (uint8_t)c0; prim.colors[0][1] = (uint8_t)(c0 >> 8); prim.colors[0][2] = (uint8_t)(c0 >> 16);
+    prim.colors[1][0] = (uint8_t)c1; prim.colors[1][1] = (uint8_t)(c1 >> 8); prim.colors[1][2] = (uint8_t)(c1 >> 16);
+    prim.colors[2][0] = (uint8_t)c2; prim.colors[2][1] = (uint8_t)(c2 >> 8); prim.colors[2][2] = (uint8_t)(c2 >> 16);
+    prim.colors[3][0] = (uint8_t)c3; prim.colors[3][1] = (uint8_t)(c3 >> 8); prim.colors[3][2] = (uint8_t)(c3 >> 16);
+    herc_native_mesh_fill_prim_uv_xy(&prim, xy0, xy1, xy2, xy3, flags, w1, clut_hi, tpl_base);
+#ifdef HERC_NATIVE_OT_CHECK
+    prim.guest_addr = p;
+#else
+    (void)p;
+#endif
+    return herc_native_ot_push(ot_slot, &prim);
+}
+
 #endif

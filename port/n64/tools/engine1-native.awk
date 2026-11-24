@@ -6,7 +6,7 @@ BEGIN {
     patch["80045CA8"] = ""
     patch["80045CB4"] = "    n64_mem_write_u32(cpu->gpr[29] + 16, herc_screen_face_area(triangle_xy[0], triangle_xy[1], triangle_xy[2]));"
     patch["80045CCC"] = ""
-    patch["80045D08"] = "    n64_mem_write_u32(cpu->gpr[8] + 8, triangle_xy[0]);"
+    patch["80045D08"] = "    if (herc_native_mesh_ft4(triangle_xy[0], triangle_xy[1], triangle_xy[2], cpu->gpr[3], cpu->gpr[5], cpu->gpr[8], cpu->gpr[9], cpu->gpr[12], cpu->gpr[13], cpu->gpr[14], cpu->gpr[15])) goto block_80045DB4;\n    n64_mem_write_u32(cpu->gpr[8] + 8, triangle_xy[0]);"
     patch["80045D0C"] = "    n64_mem_write_u32(cpu->gpr[8] + 16, triangle_xy[1]);"
     patch["80045D10"] = "    n64_mem_write_u32(cpu->gpr[8] + 24, triangle_xy[2]);"
 
@@ -15,7 +15,7 @@ BEGIN {
     patch["80045E18"] = ""
     patch["80045E24"] = "    n64_mem_write_u32(cpu->gpr[29] + 20, herc_screen_face_area(cpu->gpr[21], cpu->gpr[24], cpu->gpr[25]));"
     patch["80045E38"] = ""
-    patch["80045E74"] = "    n64_mem_write_u32(cpu->gpr[8] + 8, cpu->gpr[21]);"
+    patch["80045E74"] = "    if (herc_native_mesh_gt4(cpu->gpr[21], cpu->gpr[24], cpu->gpr[25], cpu->gpr[4], cpu->gpr[5], cpu->gpr[6], cpu->gpr[8], cpu->gpr[9], cpu->gpr[10], cpu->gpr[12], cpu->gpr[13], cpu->gpr[14], cpu->gpr[15])) goto block_80045F58;\n    n64_mem_write_u32(cpu->gpr[8] + 8, cpu->gpr[21]);"
     patch["80045E78"] = "    n64_mem_write_u32(cpu->gpr[8] + 20, cpu->gpr[24]);"
     patch["80045E7C"] = "    n64_mem_write_u32(cpu->gpr[8] + 32, cpu->gpr[25]);"
 
