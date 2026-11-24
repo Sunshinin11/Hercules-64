@@ -47,6 +47,10 @@ extern uint32_t g_n64_level;
 /* Direct overlay dispatch by region without CRC or byte-matching guards */
 int n64_overlay_dispatch(CPUState* cpu, uint32_t pc);
 
+/* Dynamic DSO overlay loaders */
+void n64_load_engine(uint32_t engine_id, uint32_t pc);
+void n64_load_overlay(uint32_t level_id, uint32_t pc);
+
 /* Invalidate trampoline dispatch cache */
 void n64_dispatch_cache_clear(void);
 void n64_dispatch_cache_invalidate_range(uint32_t start_pc, uint32_t end_pc);

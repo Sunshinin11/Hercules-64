@@ -114,4 +114,20 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 ## 6. Registro
 
-(Anotar aqui, por fase: commit, tamanho do ELF, heap livre, `[FPS]` por cena, falhas e reversões.)
+### F1 – Uma imagem por vez (DSOs sob demanda)
+- **Implementação**:
+  - As 14 imagens recompiladas (`overlays_title`, `overlays_engine1`, `overlays_engine3`, `overlays_ov1`..`ov11`) foram desvinculadas do ELF principal e transformadas em 14 Dynamic Shared Objects (`.dso`) do libdragon, armazenados na pasta `filesystem/` e empacotados no DragonFS (`rom:/`).
+  - O executável principal agora contém apenas o runtime N64 (`src/`), a camada PsyQ nativa (`src/psyq/`) e o código base do executável PS1 (`SCES_008.91_full_00.c` e `SCES_008.91_dispatch.c`).
+  - `generated_n64/overlays_static.c` foi substituído por `port/n64/src/overlays.c`. O despacho agora é dinâmico através de ponteiros de função para a engine ativa (`s_engine_curr`) e o overlay de fase ativo (`s_overlay_curr`).
+  - No `port/n64/src/trampoline.c` (`n64_check_dirty_images`), a detecção por assinatura de engine ou de fase chama `n64_load_engine` e `n64_load_overlay`, carregando os DSOs correspondentes via `dlopen("rom:/NOME.dso", RTLD_LOCAL)` e obtendo os pontos de entrada via `dlsym`.
+  - Política de slots (máximo atual + anterior por tipo): ao trocar uma imagem, o handle da imagem anterior permanece residente e só é fechado com `dlclose` na troca seguinte, garantindo que retornos ou callbacks na pilha C não acessem memória liberada. Imagens já carregadas ou presentes no slot anterior são reutilizadas sem reabertura ou realocação.
+  - Telemetria de memória: cada carga de imagem mede o heap livre antes e depois usando `sys_get_heap_stats` do libdragon e emite uma linha no formato `[IMG] nome, heap livre antes=..., depois=...` quando `HERR` estiver habilitado (ex.: `-DHERC_FPSLOG=1`).
+  - Tratamento de erro: falhas de `dlopen` ou `dlsym` são emitidas com `HERR` e travam a CPU imediatamente com `n64_trap_bad_pc`.
+  - Makefile:
+    - Regra separada `$(BUILD_DIR)/dso/%.o` compila objetos DSO com `-G 0 -DN64_DSO` e aplica a preparação de `restrict cpu` e otimizações nativas de projeção (`engine1-native.awk` e `herc_native_mesh.h`) para `overlays_engine1`.
+    - Geração de `$(BUILD_DIR)/hercules_n64.externs` a partir dos 14 DSOs via `n64dso-extern`, garantindo que os símbolos do runtime usados pelos DSOs sejam exportados pelo linker no ELF principal (`-Wl,-T"hercules_n64.externs"`).
+    - Geração de `$(BUILD_DIR)/hercules_n64.msym` a partir do ELF principal e do arquivo de externs via `n64dso-msym`.
+    - Empacotamento de `hercules_n64.dfs` com os 14 DSOs e incorporação do ELF, DFS e MSYM na ROM final `hercules_n64.z64`.
+
+
+- F1 validada 24/11: ELF residente .text 3,69 MB -> 410 KB. Heap livre: 3,83 MB no boot; 2,28 MB com o titulo; 0,59 MB com engine1+ov1+titulo retido (titulo ocupa 1,55 MB e engine1 1,37 MB carregados, mais que o .text). 254 s no Ares sem trap; FPS igual a base (inicio da fase 6-9, depois 9-11). Pendente F1b: liberar a imagem anterior num ponto seguro (trampolim sem aninhamento).

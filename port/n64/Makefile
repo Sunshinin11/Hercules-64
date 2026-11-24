@@ -1,5 +1,5 @@
 # Disney's Hercules (SCES-00891) - Nintendo 64 Native Port
-# Libdragon Build Configuration (Phase 3b)
+# Libdragon Build Configuration (Phase F1 - Dynamic Shared Objects)
 
 .DEFAULT_GOAL := all
 
@@ -23,35 +23,71 @@ GEN_DIR  := ../versions/SCES-00891/generated_n64
 SRC_DIR  := src
 PSYQ_DIR := src/psyq
 
-GEN_SRCS  := $(wildcard $(GEN_DIR)/*.c)
+# Codigo base recompilado residente no executavel principal
+BASE_GEN_SRCS := $(GEN_DIR)/SCES_008.91_full_00.c $(GEN_DIR)/SCES_008.91_dispatch.c
+BASE_GEN_OBJS := $(patsubst $(GEN_DIR)/%.c,$(BUILD_DIR)/gen/%.o,$(BASE_GEN_SRCS))
+
+# As 14 imagens recompiladas que viram DSOs sob demanda
+DSO_NAMES := overlays_title \
+             overlays_engine1 \
+             overlays_engine3 \
+             overlays_ov1 \
+             overlays_ov2 \
+             overlays_ov3 \
+             overlays_ov4 \
+             overlays_ov5 \
+             overlays_ov6 \
+             overlays_ov7 \
+             overlays_ov8 \
+             overlays_ov9 \
+             overlays_ov10 \
+             overlays_ov11
+
+DSOS      := $(patsubst %,filesystem/%.dso,$(DSO_NAMES))
+DSO_OBJS  := $(patsubst %,$(BUILD_DIR)/dso/%.o,$(DSO_NAMES))
+
 SRC_SRCS  := $(wildcard $(SRC_DIR)/*.c)
 PSYQ_SRCS := $(wildcard $(PSYQ_DIR)/*.c)
 
-GEN_OBJS  := $(patsubst $(GEN_DIR)/%.c,$(BUILD_DIR)/gen/%.o,$(GEN_SRCS))
 SRC_OBJS  := $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/src/%.o,$(SRC_SRCS))
 PSYQ_OBJS := $(patsubst $(PSYQ_DIR)/%.c,$(BUILD_DIR)/psyq/%.o,$(PSYQ_SRCS))
-ALL_OBJS  := $(SRC_OBJS) $(PSYQ_OBJS) $(GEN_OBJS)
+ALL_OBJS  := $(SRC_OBJS) $(PSYQ_OBJS) $(BASE_GEN_OBJS)
 
 CC  := $(N64_CC)
 CXX := $(N64_CXX)
 CFLAGS  := $(N64_CFLAGS)
 
-# (medido: -O2 no runtime melhora a GTE em ~8% mas custa ~27 KB de RAM, e o heap livre e de poucas dezenas de KB;
-#  por isso o runtime permanece em -Os)
-
-# Funcoes geradas: cpu declarado restrict (nada mais aponta para o CPUState dentro da funcao), assim o compilador pode
-# manter os registros do guest em registradores do host entre as escritas na RAM do guest.
-$(BUILD_DIR)/gen/overlays_engine1.o: tools/engine1-native.awk include/herc_native_mesh.h
-
+# Funcoes geradas do executavel principal: cpu restrict
 $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	@sed -E 's/^(void [A-Za-z0-9_]+\(CPUState\*) cpu\)$$/\1 restrict cpu)/' $< > $(BUILD_DIR)/gen/$*.r.c
-	@if [ "$*" = "overlays_engine1" ]; then \
-	    awk -f tools/engine1-native.awk $(BUILD_DIR)/gen/$*.r.c > $(BUILD_DIR)/gen/$*.native.c && \
-	    mv $(BUILD_DIR)/gen/$*.native.c $(BUILD_DIR)/gen/$*.r.c; \
-	fi
 	$(N64_CC) $(N64_CFLAGS) -c $(BUILD_DIR)/gen/$*.r.c -o $@
+
+# Objetos dos DSOs: compilados com -G 0 -DN64_DSO e cpu restrict.
+# Para overlays_engine1, aplica ferramentas awk e sed de projecao nativa.
+$(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk include/herc_native_mesh.h
+
+$(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c
+	@mkdir -p $(dir $@)
+	@echo "    [DSO_CC] $<"
+	@sed -E 's/^(void [A-Za-z0-9_]+\(CPUState\*) cpu\)$$/\1 restrict cpu)/' $< > $(BUILD_DIR)/dso/$*.r.c
+	@if [ "$*" = "overlays_engine1" ]; then \
+	    awk -f tools/engine1-native.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.native.c && \
+	    mv $(BUILD_DIR)/dso/$*.native.c $(BUILD_DIR)/dso/$*.r.c; \
+	fi
+	$(N64_CC) $(N64_CFLAGS) -G 0 -DN64_DSO -c $(BUILD_DIR)/dso/$*.r.c -o $@
+
+# Regra de link dos 14 DSOs para a pasta filesystem/
+$(DSOS): filesystem/%.dso: $(BUILD_DIR)/dso/%.o $(N64_LIBDIR)/dso.ld
+	$(eval DSO_ELF=$(BUILD_DIR)/dso_elf/$*.elf)
+	@mkdir -p $(dir $@)
+	@mkdir -p $(dir $(DSO_ELF))
+	@echo "    [DSO] $@"
+	$(N64_LD) $(N64_DSOLDFLAGS) -Map=$(basename $(DSO_ELF)).map -o $(DSO_ELF) $(filter %.o, $^)
+	$(N64_SIZE) -G $(DSO_ELF)
+	$(N64_DSO) -o $(dir $@) -c $(N64_ROM_DSOCOMPRESS) $(DSO_ELF)
+	$(N64_SYM) --all $(DSO_ELF) $@.sym
 
 # Compila a projecao nativa com os mesmos flags usados na medicao.
 $(BUILD_DIR)/src/native_hot.o: N64_CFLAGS += -O2
@@ -67,9 +103,29 @@ $(BUILD_DIR)/psyq/%.o: $(PSYQ_DIR)/%.c
 	@echo "    [CC] $<"
 	$(N64_CC) $(N64_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/hercules_n64.dfs: $(wildcard $(N64_MKDFS_ROOT)/*)
-$(BUILD_DIR)/hercules_n64.elf: $(ALL_OBJS)
-hercules_n64.z64: $(BUILD_DIR)/hercules_n64.elf $(BUILD_DIR)/hercules_n64.dfs
+# Arquivo .externs gerado a partir dos 14 DSOs (exporta os simbolos necessarios)
+$(BUILD_DIR)/hercules_n64.externs: $(DSOS)
+	@mkdir -p $(dir $@)
+	@echo "    [DSOEXTERN] $@"
+	$(N64_DSOEXTERN) -o $@ $^
+
+# ELF principal: linka com -Wl,-T"hercules_n64.externs" via regra %.elf do n64.mk
+$(BUILD_DIR)/hercules_n64.elf: $(ALL_OBJS) $(BUILD_DIR)/hercules_n64.externs
+
+# Tabela de simbolos para dynamic linking dos DSOs no runtime
+$(BUILD_DIR)/hercules_n64.msym: $(BUILD_DIR)/hercules_n64.elf $(BUILD_DIR)/hercules_n64.externs
+	@mkdir -p $(dir $@)
+	@echo "    [MSYM] $@"
+	$(N64_DSOMSYM) -e "$(BUILD_DIR)/hercules_n64.externs" "$(BUILD_DIR)/hercules_n64.elf" $@
+
+# DragonFS: empacota os arquivos de filesystem/ incluindo os 14 DSOs
+$(BUILD_DIR)/hercules_n64.dfs: $(DSOS) $(wildcard $(N64_MKDFS_ROOT)/*)
+	@mkdir -p $(dir $@)
+	@echo "    [DFS] $@"
+	$(N64_MKDFS) $@ "$(N64_MKDFS_ROOT)" >/dev/null
+
+# ROM z64: n64tool empacota ELF, DFS e MSYM
+hercules_n64.z64: $(BUILD_DIR)/hercules_n64.elf $(BUILD_DIR)/hercules_n64.dfs $(BUILD_DIR)/hercules_n64.msym
 
 # Stable target: only moves to $(BUILD_DIR)/hercules_n64.z64 after 100% successful build
 all: hercules_n64.z64
@@ -79,5 +135,5 @@ all: hercules_n64.z64
 .PHONY: all
 
 clean:
-	rm -rf $(BUILD_DIR) *.z64
+	rm -rf $(BUILD_DIR) *.z64 filesystem/*.dso filesystem/*.dso.sym
 .PHONY: clean

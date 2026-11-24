@@ -47,6 +47,7 @@ void n64_check_dirty_images(uint32_t pc) {
         }
         if (matched) {
             if (g_n64_engine != matched->engine_id) {
+                n64_load_engine(matched->engine_id, pc);
                 g_n64_engine = matched->engine_id;
                 g_n64_level = 0;
                 n64_dispatch_cache_clear();
@@ -55,7 +56,7 @@ void n64_check_dirty_images(uint32_t pc) {
             }
             s_engine_region_dirty = false;
         } else {
-            HLOG("FATAL [IMAGE TRAP]: No signature match for engine at 0x80038350! PC=0x%08lX w0=0x%08lX w1=0x%08lX w2=0x%08lX w3=0x%08lX\n",
+            HERR("FATAL [IMAGE TRAP]: No signature match for engine at 0x80038350! PC=0x%08lX w0=0x%08lX w1=0x%08lX w2=0x%08lX w3=0x%08lX\n",
                    (unsigned long)pc, (unsigned long)w0, (unsigned long)w1, (unsigned long)w2, (unsigned long)w3);
             n64_trap_bad_pc(pc);
         }
@@ -79,6 +80,7 @@ void n64_check_dirty_images(uint32_t pc) {
             }
         }
         if (matched) {
+            n64_load_overlay(matched->level_id, pc);
             g_n64_level = matched->level_id;
             s_overlay_region_dirty = false;
             n64_dispatch_cache_clear();
