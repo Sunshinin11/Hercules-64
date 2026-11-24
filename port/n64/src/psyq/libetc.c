@@ -84,10 +84,10 @@ static void update_pad_buffer(uint32_t buf, joypad_port_t port) {
     }
 
 #ifdef HERC_AUTOSTART
-    {   /* teste: pulsos de Start/Cross a cada ~240 leituras, depois da leitura 1200 (so quando ligado por -D) */
-        static uint32_t s_calls = 0;
-        uint32_t c = s_calls++;
-        if (c > 1200 && (c % 240) < 8) btn &= ~((1u << 3) | (1u << 14));
+    {   /* teste (so com -D): pulsos de Start+Cross por numero de QUADRO apresentado, independente da velocidade */
+        extern uint32_t psyq_get_frame_counter(void);
+        uint32_t fr = psyq_get_frame_counter();
+        if (fr >= 650 && (fr % 100) < 6) btn &= ~((1u << 3) | (1u << 14));
     }
 #endif
     n64_mem_write_u8(buf + 0, 0x00);                         /* Status: OK */
@@ -154,6 +154,13 @@ static void herc_heap_check(void) {
 #endif
 static void vi_handler(void) {
     s_vbl_count++;
+#ifdef HERC_PROF
+    if ((s_vbl_count % 120) == 0) {   /* roda mesmo se o jogo travar: mostra onde ele esta */
+        extern uint32_t herc_prof_last_pc(void), herc_prof_calls(void); extern volatile int g_herc_stage;
+        debugf("[VI] vbl=%d frame=%lu stage=%d ultimo_despacho=%08lX chamadas=%lu\n", s_vbl_count, (unsigned long)psyq_get_frame_counter(), g_herc_stage, (unsigned long)herc_prof_last_pc(), (unsigned long)herc_prof_calls());
+        for (int k = 0; k < 4; k++) debugf("[pad ..............................................................................................]\n");
+    }
+#endif
 #ifdef HERC_SHOT_FRAMES
     herc_heap_check();
 #endif

@@ -24,7 +24,7 @@ void func_80011E30(CPUState* cpu);
 static CPUState s_cpu;
 
 int main(void) {
-#if defined(HERC_DEBUG_LOG) || defined(HERC_SHOT_FRAMES)
+#if defined(HERC_DEBUG_LOG) || defined(HERC_SHOT_FRAMES) || defined(HERC_PROF)
     debug_init_isviewer(); /* log verboso so com -DHERC_DEBUG_LOG; capturas de tela so com -DHERC_SHOT_FRAMES=a,b,c */
 #endif
     timer_init();

@@ -112,12 +112,49 @@ void n64_dispatch_cache_invalidate_range(uint32_t start_pc, uint32_t end_pc) {
 uint32_t g_herc_diag_on = 0;
 volatile uint32_t g_herc_pcring[32]; volatile uint32_t g_herc_pcring_i = 0;
 #endif
+#ifdef HERC_PROF
+/* Perfil por funcao recompilada: tempo entre dois despachos atribuido ao PC que acabou de rodar
+ * (inclui as chamadas diretas a funcoes PsyQ nativas, nao inclui as funcoes recompiladas chamadas por ele). */
+typedef struct { uint32_t pc, n; uint64_t t; } PfFn;
+static PfFn s_pf_fn[2048];
+static uint32_t s_pf_prev = 0; static uint64_t s_pf_last = 0, s_pf_all = 0; static uint32_t s_pf_calls = 0;
+static void pf_fn_add(uint32_t pc, uint64_t dt) {
+    uint32_t h = (pc >> 2) * 2654435761u >> 21;   /* 11 bits */
+    for (int k = 0; k < 2048; k++) {
+        PfFn *f = &s_pf_fn[(h + k) & 2047];
+        if (f->pc == pc || f->pc == 0) { f->pc = pc; f->n++; f->t += dt; return; }
+    }
+}
+uint32_t herc_prof_last_pc(void) { return s_pf_prev; }
+uint32_t herc_prof_calls(void) { return s_pf_calls; }
+void herc_prof_dump(void) {
+    uint32_t top[10]; int nt = 0;
+    for (int r = 0; r < 10; r++) {
+        int bi = -1; uint64_t bt = 0;
+        for (int i = 0; i < 2048; i++) {
+            if (!s_pf_fn[i].pc) continue;
+            bool used = false; for (int q = 0; q < nt; q++) if ((uint32_t)top[q] == (uint32_t)i) used = true;
+            if (!used && s_pf_fn[i].t > bt) { bt = s_pf_fn[i].t; bi = i; }
+        }
+        if (bi < 0) break;
+        top[nt++] = (uint32_t)bi;
+    }
+    uint64_t tot = 0; for (int i = 0; i < 2048; i++) tot += s_pf_fn[i].t;
+    debugf("[PROF] dispatch: total=%lums chamadas=%lu |", (unsigned long)(tot * 1000ull / TICKS_PER_SECOND), (unsigned long)s_pf_calls);
+    for (int q = 0; q < nt; q++) { PfFn *f = &s_pf_fn[top[q]]; debugf(" %08lX:%lums/%lu", (unsigned long)f->pc, (unsigned long)(f->t * 1000ull / TICKS_PER_SECOND), (unsigned long)f->n); }
+    debugf("\n");
+    memset(s_pf_fn, 0, sizeof(s_pf_fn)); s_pf_calls = 0;
+}
+#endif
 void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
     g_current_cpu = cpu;
     cpu->pc = entry_pc;
 
     while (cpu->pc != 0 && cpu->pc != 0xDEADBEEFu) {
         uint32_t pc = cpu->pc;
+#ifdef HERC_PROF
+        { uint64_t now = (uint64_t)timer_ticks(); if (s_pf_prev) pf_fn_add(s_pf_prev, now - s_pf_last); s_pf_prev = pc; s_pf_last = now; s_pf_calls++; }
+#endif
 #ifdef HERC_SHOT_FRAMES
         if (__builtin_expect(g_herc_diag_on, 0)) {
             static uint32_t dn = 0;

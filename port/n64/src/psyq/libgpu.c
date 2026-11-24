@@ -9,6 +9,30 @@
 
 #define FB_WIDTH   352
 #define FB_HEIGHT  256
+/* Estado do RDP deixado pela ultima passada texturizada: se a proxima passada pede o mesmo modo, a mesma paleta e a
+ * mesma textura, os comandos correspondentes nao sao reenviados. Qualquer outro codigo que mude o modo do RDP
+ * (poligonos sem textura, preenchimentos, attach/detach) deve chamar ps_invalidate(). */
+static struct {
+    bool mode_ok;
+    int tformat, abr, kind;
+    uint8_t pr, pg, pb;
+    bool tlut_ok; const void *tlut; uint32_t tlut_gen;
+    bool tex_ok;  const void *tex;  uint32_t tex_gen;
+} s_ps;
+static uint32_t s_gen_counter = 0;   /* geracao: muda cada vez que uma entrada de textura/paleta e (re)preenchida */
+static inline void ps_invalidate(void) { s_ps.mode_ok = false; s_ps.tlut_ok = false; s_ps.tex_ok = false; }
+
+#ifdef HERC_PROF
+/* Perfil (so com -DHERC_PROF): contadores por janela de 10 quadros apresentados */
+static uint32_t pf_miss, pf_hit, pf_wait_n, pf_pass, pf_poly, pf_conv_px;
+static uint64_t pf_wait_t, pf_conv_t, pf_draw_t;
+static uint32_t pf_pagemask[3];
+static uint32_t pf_pmiss, pf_phit, pf_modeset, pf_texup, pf_tlutup;
+static uint64_t pf_poly_t, pf_sprt_t; static uint32_t pf_sprt_n;
+static uint32_t pf_blk_miss, pf_exact_miss, pf_exact_px; static uint32_t pf_seen[192], pf_req_total, pf_req_inblock; static uint32_t pf_inv_calls, pf_inv_hit, pf_inv_log; static int16_t pf_inv_r[6][4];
+static uint64_t pf_fmt_t[3]; static uint32_t pf_fmt_px[3], pf_fmt_n[3];
+static uint64_t pf_mode_t, pf_texup_t, pf_tlutup_t, pf_tri_t, pf_clip_t;
+#endif
 
 /* PS1 VRAM in RDRAM (1024x512 16-bit halfwords = 1 MB) */
 static uint16_t s_vram[1024 * 512] __attribute__((aligned(16)));
@@ -120,6 +144,7 @@ static void psyq_ensure_rdpq_attached(void) {
     s_log2phys[s_draw_buf_idx] = s_phys_draw;
     rdpq_attach(&s_ps1_fb[s_phys_draw], NULL);
     s_rdpq_attached = true;
+    ps_invalidate();
 #ifdef HERC_SHOT_FRAMES
     { extern int herc_vbl_count(void); if (s_frame_counter >= 700 && s_frame_counter < 730) debugf("[A %d %d]\n", herc_vbl_count(), s_phys_draw); }
 #endif
@@ -144,6 +169,7 @@ static void apply_draw_scissor(bool clear_background) {
     rdpq_set_scissor(x0, y0, x1, y1);
 
     if (clear_background && s_cur_drawenv.isbg) {
+        ps_invalidate();
         rdpq_set_mode_fill(RGBA32(s_cur_drawenv.r0, s_cur_drawenv.g0, s_cur_drawenv.b0, 255));
         rdpq_fill_rectangle(x0, y0, x1, y1);
     }
@@ -241,6 +267,35 @@ void psyq_present_frame(void) {
 #ifdef HERC_SHOT_FRAMES
     { extern int herc_vbl_count(void); if (s_frame_counter >= 700 && s_frame_counter < 730) debugf("[P %d %d]\n", herc_vbl_count(), show_idx); }
 #endif
+#ifdef HERC_PROF
+    if (submitted) {
+        static int pf_n = 0; static uint32_t pf_start = 0;
+        if (!pf_start) pf_start = timer_ticks();
+        if (++pf_n >= 10) {
+            uint32_t now = timer_ticks();
+            #define PF_MS(t) ((unsigned long)(((uint64_t)(t)) * 1000ull / (uint64_t)TICKS_PER_SECOND))
+            debugf("[PROF] 10 quadros: total=%lums draw=%lums conv=%lums wait=%lums(%lu) | tex miss=%lu hit=%lu conv_px=%lu | polys=%lu passes=%lu\n",
+                   PF_MS(now - pf_start), PF_MS(pf_draw_t), PF_MS(pf_conv_t), PF_MS(pf_wait_t), (unsigned long)pf_wait_n,
+                   (unsigned long)pf_miss, (unsigned long)pf_hit, (unsigned long)pf_conv_px, (unsigned long)pf_poly, (unsigned long)pf_pass);
+            debugf("[PROF] paginas: CI4=%08lX CI8=%08lX 15bpp=%08lX | paleta miss=%lu hit=%lu\n", (unsigned long)pf_pagemask[0], (unsigned long)pf_pagemask[1], (unsigned long)pf_pagemask[2], (unsigned long)pf_pmiss, (unsigned long)pf_phit);
+            debugf("[PROF] emissao: modo=%lums(%lu) tlut=%lums(%lu) tex=%lums(%lu) tri=%lums\n", PF_MS(pf_mode_t), (unsigned long)pf_modeset, PF_MS(pf_tlutup_t), (unsigned long)pf_tlutup, PF_MS(pf_texup_t), (unsigned long)pf_texup, PF_MS(pf_tri_t));
+            debugf("[PROF] polys_tex=%lums sprites=%lums(%lu)\n", PF_MS(pf_poly_t), PF_MS(pf_sprt_t), (unsigned long)pf_sprt_n);
+            debugf("[PROF] decod: CI4 %lums/%lu/%lupx CI8 %lums/%lu/%lupx 15bpp %lums/%lu/%lupx\n", PF_MS(pf_fmt_t[0]), (unsigned long)pf_fmt_n[0], (unsigned long)pf_fmt_px[0], PF_MS(pf_fmt_t[1]), (unsigned long)pf_fmt_n[1], (unsigned long)pf_fmt_px[1], PF_MS(pf_fmt_t[2]), (unsigned long)pf_fmt_n[2], (unsigned long)pf_fmt_px[2]);
+            pf_fmt_t[0] = pf_fmt_t[1] = pf_fmt_t[2] = 0; pf_fmt_px[0] = pf_fmt_px[1] = pf_fmt_px[2] = 0; pf_fmt_n[0] = pf_fmt_n[1] = pf_fmt_n[2] = 0;
+            debugf("[PROF] invalida: chamadas=%lu entradas=%lu | rects:", (unsigned long)pf_inv_calls, (unsigned long)pf_inv_hit); for (uint32_t q = 0; q < pf_inv_log; q++) debugf(" (%d,%d %dx%d)", pf_inv_r[q][0], pf_inv_r[q][1], pf_inv_r[q][2], pf_inv_r[q][3]); debugf("\n");
+            debugf("[PROF] miss: bloco=%lu exato=%lu (exato px=%lu)\n", (unsigned long)pf_blk_miss, (unsigned long)pf_exact_miss, (unsigned long)pf_exact_px); pf_blk_miss = pf_exact_miss = pf_exact_px = 0;
+            { int distinct = 0; for (int q = 0; q < 192; q++) distinct += __builtin_popcount(pf_seen[q]); debugf("[PROF] blocos distintos pedidos=%d pedidos=%lu cabem_em_1_bloco=%lu\n", distinct, (unsigned long)pf_req_total, (unsigned long)pf_req_inblock); for (int q = 0; q < 192; q++) pf_seen[q] = 0; pf_req_total = pf_req_inblock = 0; }
+            pf_inv_calls = pf_inv_hit = pf_inv_log = 0;
+            pf_poly_t = pf_sprt_t = 0; pf_sprt_n = 0;
+            pf_modeset = pf_texup = pf_tlutup = 0; pf_mode_t = pf_texup_t = pf_tlutup_t = pf_tri_t = 0;
+            { extern void herc_prof_dump(void); herc_prof_dump(); }
+            pf_pmiss = pf_phit = 0;
+            for (int k = 0; k < 8; k++) debugf("[pad ..............................................................................................]\n");   /* forca o flush do stdout do Ares */
+            pf_pagemask[0] = pf_pagemask[1] = pf_pagemask[2] = 0;
+            pf_n = 0; pf_start = now; pf_miss = pf_hit = pf_wait_n = pf_pass = pf_poly = pf_conv_px = 0; pf_wait_t = pf_conv_t = pf_draw_t = 0;
+        }
+    }
+#endif
     g_herc_stage = 4;
     if (submitted) {
         /* Let the VI latch the new front buffer before the old one can be drawn again.
@@ -293,8 +348,14 @@ uint32_t psyq_get_frame_counter(void) {
 
 /* =========================================================================
  * Bounded Texture Cache
- * ========================================================================= */
-#define TEX_CACHE_SIZE 32
+ * =========================================================================
+ * Duas caches independentes:
+ *  - regioes de textura decodificadas (so indices/texels; NAO dependem da CLUT)
+ *  - paletas (CLUT), decodificadas uma vez e validadas pela escrita na VRAM
+ * A origem da regiao decodificada e alinhada a uma palavra da VRAM (4 texels CI4, 2 CI8): assim a decodificacao
+ * converte palavras inteiras (sem laco por texel) e a regiao pode ser reaproveitada por quem a contem. */
+#define TEX_CACHE_SIZE 96
+#define PAL_CACHE_SIZE 24
 
 static int texture_pitch(int format, int width) {
     int bytes = format == 0 ? (width + 1) / 2 : format == 1 ? width : width * 2;
@@ -302,33 +363,45 @@ static int texture_pitch(int format, int width) {
 }
 
 static int texture_budget(int format) {
-    return format < 2 ? 2048 : 4096; /* CI uses the upper half of TMEM for the TLUT. */
+    (void)format;
+    return 2048; /* CI usa a metade alta da TMEM para a TLUT; 15 bpp tambem fica em 2 KB para o cache de blocos */
 }
+
+/* Alinhamento da origem a uma palavra da VRAM e a folga de largura que isso pode acrescentar */
+static inline int tex_align_mask(int format) { return format == 0 ? 3 : format == 1 ? 1 : 0; }
+static inline int tex_slack(int format) { return format == 0 ? 6 : format == 1 ? 2 : 0; }
 
 typedef struct {
     bool valid;
-    uint16_t tpage;
-    uint16_t clut;
+    uint32_t gen;   /* muda a cada preenchimento (ver s_gen_counter) */
+    uint8_t pkey;   /* tpage & 0x1F: coluna e linha da pagina na VRAM */
     uint8_t format; /* 0=CI4, 1=CI8, 2=15-bit */
-    uint8_t u, v;
-    uint16_t w, h;
+    uint8_t u, v;   /* origem (u alinhado a palavra) */
+    uint16_t w, h;  /* dimensoes decodificadas (w inclui o deslocamento do alinhamento) */
     /* VRAM bounding box for invalidation */
     int16_t vram_x, vram_y, vram_w, vram_h;
-    int16_t clut_x, clut_y;
     surface_t surf;
-    uint64_t use_seq; /* sequencia global do ultimo comando enfileirado que le data/tlut */
-    uint16_t tlut[256] __attribute__((aligned(8)));
-    /* Semitransparencia PS1: so os texels com o bit STP (bit 15) sao misturados; os demais ficam opacos.
-     * tlut_opq mostra so os texels sem STP, tlut_stp so os com STP (duas passadas). */
-    uint16_t tlut_opq[256] __attribute__((aligned(8)));
-    uint16_t tlut_stp[256] __attribute__((aligned(8)));
-    /* Subtracao (abr 2): paleta IA16 so com os texels STP; alfa = canal maximo (idea do Driver 2): o fundo e
-     * escurecido por B*(1-alfa), aproximando B-F sem subtracao no RDP. */
-    uint16_t tlut_sub[256] __attribute__((aligned(8)));
-    uint8_t data[4096] __attribute__((aligned(16)));
+    uint64_t use_seq; /* sequencia global do ultimo comando enfileirado que le data */
+    uint8_t data[2048] __attribute__((aligned(16)));
 } TexCacheEntry;
 
+typedef struct {
+    bool valid;
+    uint32_t gen;
+    uint8_t format; /* 0=CI4 (16 cores), 1=CI8 (256 cores) */
+    int16_t x, y;   /* posicao da CLUT na VRAM */
+    uint64_t use_seq;
+    uint16_t tlut[256] __attribute__((aligned(8)));
+    /* Semitransparencia PS1: so os texels com o bit STP (bit 15) sao misturados; os demais ficam opacos.
+     * opq mostra so os texels sem STP, stp so os com STP (duas passadas). */
+    uint16_t opq[256] __attribute__((aligned(8)));
+    uint16_t stp[256] __attribute__((aligned(8)));
+    /* Subtracao (abr 2): paleta IA16 so com os texels STP; alfa = canal maximo (ideia do Driver 2) */
+    uint16_t sub[256] __attribute__((aligned(8)));
+} PalEntry;
+
 static TexCacheEntry s_tex_cache[TEX_CACHE_SIZE];
+static PalEntry s_pal_cache[PAL_CACHE_SIZE];
 
 /* O RDP le data/tlut de forma assincrona (fila do RSP). Antes de reescrever uma
  * entrada que pode ainda estar na fila, esperamos o RSP esvaziar (uma vez por lote). */
@@ -336,6 +409,9 @@ static uint64_t s_tex_use_seq = 0;
 static uint64_t s_tex_synced_seq = 0;
 
 static void tex_cache_invalidate_rect(int16_t rx, int16_t ry, int16_t rw, int16_t rh) {
+#ifdef HERC_PROF
+    pf_inv_calls++; if (pf_inv_log < 6) { pf_inv_r[pf_inv_log][0]=rx; pf_inv_r[pf_inv_log][1]=ry; pf_inv_r[pf_inv_log][2]=rw; pf_inv_r[pf_inv_log][3]=rh; pf_inv_log++; }
+#endif
     int rx1 = rx + rw;
     int ry1 = ry + rh;
     for (int i = 0; i < TEX_CACHE_SIZE; i++) {
@@ -343,172 +419,209 @@ static void tex_cache_invalidate_rect(int16_t rx, int16_t ry, int16_t rw, int16_
         if (!e->valid) continue;
         int ex1 = e->vram_x + e->vram_w;
         int ey1 = e->vram_y + e->vram_h;
-        bool tex_overlap = !(rx >= ex1 || rx1 <= e->vram_x || ry >= ey1 || ry1 <= e->vram_y);
-
-        int clut_w = (e->format == 0 ? 16 : (e->format == 1 ? 256 : 0));
-        bool clut_overlap = false;
-        if (clut_w > 0) {
-            int cx1 = e->clut_x + clut_w;
-            int cy1 = e->clut_y + 1;
-            clut_overlap = !(rx >= cx1 || rx1 <= e->clut_x || ry >= cy1 || ry1 <= e->clut_y);
+        if (!(rx >= ex1 || rx1 <= e->vram_x || ry >= ey1 || ry1 <= e->vram_y)) { e->valid = false;
+#ifdef HERC_PROF
+            pf_inv_hit++;
+#endif
         }
-
-        if (tex_overlap || clut_overlap) {
-            e->valid = false;
-        }
+    }
+    for (int i = 0; i < PAL_CACHE_SIZE; i++) {
+        PalEntry *p = &s_pal_cache[i];
+        if (!p->valid) continue;
+        int pw = p->format == 0 ? 16 : 256;
+        if (!(rx >= p->x + pw || rx1 <= p->x || ry >= p->y + 1 || ry1 <= p->y)) p->valid = false;
     }
 }
 
-static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t format,
-                                   uint8_t u, uint8_t v, uint16_t w, uint16_t h) {
-    if (w == 0 || h == 0) return NULL;
+/* Espera o RDP terminar de ler data/tlut ja enfileirados, se a entrada a ser reescrita ainda pode estar na fila */
+static inline void tex_cache_sync_for(uint64_t entry_use_seq) {
+    if (entry_use_seq > s_tex_synced_seq) {
+#ifdef HERC_PROF
+        uint64_t pf_w0 = (uint64_t)timer_ticks();
+#endif
+        rdpq_sync_full(NULL, NULL);
+        rspq_wait();
+#ifdef HERC_PROF
+        pf_wait_t += (uint64_t)timer_ticks() - pf_w0; pf_wait_n++;
+#endif
+        s_tex_synced_seq = s_tex_use_seq;
+    }
+}
 
-    /* 1. Cache lookup */
+/* Paleta (CLUT) decodificada: 16 ou 256 cores nas 4 variantes. Devolve NULL para formato sem paleta. */
+static PalEntry* pal_cache_get(uint16_t clut, int format) {
+    if (format > 1) return NULL;
+    int x = (clut & 0x3F) * 16;
+    int y = (clut >> 6) & 0x1FF;
+    for (int i = 0; i < PAL_CACHE_SIZE; i++) {
+        PalEntry *p = &s_pal_cache[i];
+        if (p->valid && p->format == format && p->x == x && p->y == y) {
+            p->use_seq = ++s_tex_use_seq;
+#ifdef HERC_PROF
+            pf_phit++;
+#endif
+            return p;
+        }
+    }
+#ifdef HERC_PROF
+    pf_pmiss++;
+    uint64_t pf_t0 = (uint64_t)timer_ticks();
+#endif
+    int best = 0;
+    uint64_t oldest = UINT64_MAX;
+    for (int i = 0; i < PAL_CACHE_SIZE; i++) {
+        if (!s_pal_cache[i].valid) { best = i; break; }
+        if (s_pal_cache[i].use_seq < oldest) { oldest = s_pal_cache[i].use_seq; best = i; }
+    }
+    PalEntry *p = &s_pal_cache[best];
+    tex_cache_sync_for(p->use_seq);
+    p->use_seq = ++s_tex_use_seq;
+    p->valid = true;
+    p->gen = ++s_gen_counter;
+    p->format = (uint8_t)format;
+    p->x = (int16_t)x;
+    p->y = (int16_t)y;
+    int n = format == 0 ? 16 : 256;
+    const uint16_t *row = &s_vram[y * 1024];
+    for (int i = 0; i < n; i++) {
+        uint16_t c15 = row[(x + i) & 1023];
+        uint16_t c = ps1_to_rdp_color(c15);
+        p->tlut[i] = c;
+        p->opq[i] = (c15 & 0x8000) ? 0 : c;
+        p->stp[i] = (c15 & 0x8000) ? c : 0;
+        int r5 = c15 & 31, g5 = (c15 >> 5) & 31, b5 = (c15 >> 10) & 31;
+        int r8 = (r5 << 3) | (r5 >> 2), g8 = (g5 << 3) | (g5 >> 2), b8 = (b5 << 3) | (b5 >> 2);
+        int mx = r8 > g8 ? (r8 > b8 ? r8 : b8) : (g8 > b8 ? g8 : b8);
+        p->sub[i] = ((c15 & 0x8000) && c15 != 0) ? (uint16_t)mx : 0;
+    }
+    /* O RDP le a RAM direto: descarregar o cache de dados da CPU */
+    data_cache_hit_writeback(p->tlut, n * 2);
+    data_cache_hit_writeback(p->opq, n * 2);
+    data_cache_hit_writeback(p->stp, n * 2);
+    data_cache_hit_writeback(p->sub, n * 2);
+#ifdef HERC_PROF
+    pf_conv_t += (uint64_t)timer_ticks() - pf_t0;
+#endif
+    return p;
+}
+
+/* Regiao de textura decodificada que CONTEM o retangulo pedido (u,v,w,h). Use e->u / e->v como origem das
+ * coordenadas de textura (e->u <= u, e->v <= v). Se o retangulo cabe num bloco da grade fixa (64x64 CI4, 64x32 CI8, 64x16
+ * 15bpp, cada um com 2 KB), o bloco inteiro e decodificado: os poligonos vizinhos da mesma pagina
+ * passam a acertar o cache em vez de decodificar uma regiao propria cada um. */
+static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t u, uint8_t v, uint16_t w, uint16_t h) {
+    if (w == 0 || h == 0) return NULL;
+#ifdef HERC_PROF
+    pf_pagemask[format > 2 ? 2 : format] |= 1u << (((tpage & 0x0F)) + 16 * ((tpage >> 4) & 1));
+    { int gh_ = (format == 0) ? 64 : (format == 1) ? 32 : 16; int blk = (v / gh_) * 4 + (u >> 6); int idx = ((tpage & 0x1F) * 3 + (format > 2 ? 2 : format)) * 64 + (blk & 63); pf_seen[idx >> 5] |= 1u << (idx & 31); pf_req_total++; if ((u & ~63) == ((u + w - 1) & ~63) && (v / gh_) == ((v + h - 1) / gh_)) pf_req_inblock++; }
+#endif
+    const uint8_t pkey = (uint8_t)(tpage & 0x1F);
+
+    /* 1. Cache lookup: uma entrada serve se contiver o retangulo */
     for (int i = 0; i < TEX_CACHE_SIZE; i++) {
         TexCacheEntry *e = &s_tex_cache[i];
-        if (e->valid && e->tpage == tpage && e->clut == clut &&
-            e->format == format && e->u == u && e->v == v &&
-            e->w == w && e->h == h) {
+        if (e->valid && e->pkey == pkey && e->format == format &&
+            u >= e->u && (int)u + w <= (int)e->u + e->w && v >= e->v && (int)v + h <= (int)e->v + e->h) {
             e->use_seq = ++s_tex_use_seq;
+#ifdef HERC_PROF
+            pf_hit++;
+#endif
             return e;
         }
     }
 
+    /* Regiao a decodificar: o bloco da grade que contem o retangulo, ou o retangulo alinhado a palavra */
+    const int gw = 64, gh = (format == 0) ? 64 : (format == 1) ? 32 : 16;
+    const int bu = u & ~(gw - 1), bv = v & ~(gh - 1);
+    int du, dv, dw, dh;
+    if ((int)u + w <= bu + gw && (int)v + h <= bv + gh) {
+        du = bu; dv = bv; dw = gw; dh = gh;
+#ifdef HERC_PROF
+        pf_blk_miss++;
+#endif
+    } else {
+#ifdef HERC_PROF
+        pf_exact_miss++; pf_exact_px += (uint32_t)w * h;
+#endif
+        const int al = u & tex_align_mask(format);
+        du = u - al; dv = v; dw = w + al; dh = h;
+        if (format == 0) dw = (dw + 3) & ~3; else if (format == 1) dw = (dw + 1) & ~1;
+    }
+#ifdef HERC_PROF
+    pf_miss++; pf_conv_px += (uint32_t)dw * dh;
+    uint64_t pf_t0 = (uint64_t)timer_ticks();
+#endif
+
     /* 2. Allocate LRU entry */
-    int stride = texture_pitch(format, w);
-    if (stride * h > texture_budget(format)) return NULL;
+    int stride = texture_pitch(format, dw);
+    if (stride * dh > texture_budget(format)) return NULL;
     int best_slot = 0;
     uint64_t oldest = UINT64_MAX;
     for (int i = 0; i < TEX_CACHE_SIZE; i++) {
-        if (!s_tex_cache[i].valid) {
-            best_slot = i;
-            break;
-        }
-        if (s_tex_cache[i].use_seq < oldest) {
-            oldest = s_tex_cache[i].use_seq;
-            best_slot = i;
-        }
+        if (!s_tex_cache[i].valid) { best_slot = i; break; }
+        if (s_tex_cache[i].use_seq < oldest) { oldest = s_tex_cache[i].use_seq; best_slot = i; }
     }
 
     TexCacheEntry *e = &s_tex_cache[best_slot];
-    if (e->use_seq > s_tex_synced_seq) {
-        rdpq_sync_full(NULL, NULL); /* RDP termina de ler data/tlut ja enfileirados */
-        rspq_wait();
-        s_tex_synced_seq = s_tex_use_seq;
-    }
+    tex_cache_sync_for(e->use_seq);
     e->use_seq = ++s_tex_use_seq;
     e->valid = true;
-    e->tpage = tpage;
-    e->clut = clut;
+    e->gen = ++s_gen_counter;
+    e->pkey = pkey;
     e->format = format;
-    e->u = u; e->v = v; e->w = w; e->h = h;
+    e->u = (uint8_t)du; e->v = (uint8_t)dv; e->w = (uint16_t)dw; e->h = (uint16_t)dh;
 
-    int page_x = (tpage & 0x0F) * 64;
-    int page_y = ((tpage >> 4) & 1) * 256;
-    int clut_x = (clut & 0x3F) * 16;
-    int clut_y = (clut >> 6) & 0x1FF;
+    const int page_x = (tpage & 0x0F) * 64;
+    const int page_y = ((tpage >> 4) & 1) * 256;
 
-    e->clut_x = clut_x;
-    e->clut_y = clut_y;
-
-    /* 3. Convert on demand */
-    memset(e->data, 0, stride * h);
+    /* 3. Decodifica da VRAM palavra a palavra */
     if (format == 0) {
-        /* 4-bit CI4: 2 texels per byte. N64 requires left pixel in high nibble! */
-        for (int row = 0; row < h; row++) {
-            int vy = (page_y + v + row) & 511;
-            uint8_t *dst = &e->data[row * stride];
-            for (int col = 0; col < w; col += 2) {
-                int u0_t = (u + col) & 255;
-                int vx0 = (page_x + (u0_t >> 2)) & 1023;
-                uint16_t w16_0 = s_vram[vy * 1024 + vx0];
-                uint8_t p0 = (w16_0 >> ((u0_t & 3) * 4)) & 0x0F;
-
-                uint8_t p1 = 0;
-                if (col + 1 < w) {
-                    int u1_t = (u + col + 1) & 255;
-                    int vx1 = (page_x + (u1_t >> 2)) & 1023;
-                    uint16_t w16_1 = s_vram[vy * 1024 + vx1];
-                    p1 = (w16_1 >> ((u1_t & 3) * 4)) & 0x0F;
-                }
-                dst[col / 2] = (p0 << 4) | (p1 & 0x0F);
+        /* CI4: cada palavra tem 4 texels (o primeiro no nibble baixo); o N64 quer o texel da esquerda no nibble alto */
+        const int w0 = du >> 2, nw = dw >> 2;
+        for (int row = 0; row < dh; row++) {
+            const uint16_t *sv = &s_vram[((page_y + dv + row) & 511) * 1024];
+            uint16_t *d16 = (uint16_t*)&e->data[row * stride];
+            for (int k = 0; k < nw; k++) {
+                uint32_t x = sv[(page_x + ((w0 + k) & 63)) & 1023];
+                d16[k] = (uint16_t)((((x & 15) << 4 | ((x >> 4) & 15)) << 8) | (((x >> 8) & 15) << 4 | (x >> 12)));
             }
         }
-        e->surf = surface_make(e->data, FMT_CI4, w, h, stride);
-
-        for (int i = 0; i < 16; i++) {
-            uint16_t c15 = s_vram[clut_y * 1024 + ((clut_x + i) & 1023)];
-            e->tlut[i] = ps1_to_rdp_color(c15);
-            e->tlut_opq[i] = (c15 & 0x8000) ? 0 : e->tlut[i];
-            e->tlut_stp[i] = (c15 & 0x8000) ? e->tlut[i] : 0;
-            {
-                int r5 = c15 & 31, g5 = (c15 >> 5) & 31, b5 = (c15 >> 10) & 31;
-                int r8 = (r5 << 3) | (r5 >> 2), g8 = (g5 << 3) | (g5 >> 2), b8 = (b5 << 3) | (b5 >> 2);
-                int mx = r8 > g8 ? (r8 > b8 ? r8 : b8) : (g8 > b8 ? g8 : b8);
-                e->tlut_sub[i] = ((c15 & 0x8000) && c15 != 0) ? (uint16_t)mx : 0;
-            }
-        }
+        e->surf = surface_make(e->data, FMT_CI4, dw, dh, stride);
     } else if (format == 1) {
-        /* 8-bit CI8: 1 texel per byte */
-        for (int row = 0; row < h; row++) {
-            int vy = (page_y + v + row) & 511;
-            uint8_t *dst = &e->data[row * stride];
-            for (int col = 0; col < w; col++) {
-                int u_t = (u + col) & 255;
-                int vx = (page_x + (u_t >> 1)) & 1023;
-                uint16_t w16 = s_vram[vy * 1024 + vx];
-                uint8_t p = (w16 >> ((u_t & 1) * 8)) & 0xFF;
-                dst[col] = p;
+        /* CI8: cada palavra tem 2 texels (o primeiro no byte baixo); o N64 quer o da esquerda no byte alto */
+        const int w0 = du >> 1, nw = dw >> 1;
+        for (int row = 0; row < dh; row++) {
+            const uint16_t *sv = &s_vram[((page_y + dv + row) & 511) * 1024];
+            uint16_t *d16 = (uint16_t*)&e->data[row * stride];
+            for (int k = 0; k < nw; k++) {
+                uint16_t x = sv[(page_x + ((w0 + k) & 127)) & 1023];
+                d16[k] = (uint16_t)((x << 8) | (x >> 8));
             }
         }
-        e->surf = surface_make(e->data, FMT_CI8, w, h, stride);
-
-        for (int i = 0; i < 256; i++) {
-            uint16_t c15 = s_vram[clut_y * 1024 + ((clut_x + i) & 1023)];
-            e->tlut[i] = ps1_to_rdp_color(c15);
-            e->tlut_opq[i] = (c15 & 0x8000) ? 0 : e->tlut[i];
-            e->tlut_stp[i] = (c15 & 0x8000) ? e->tlut[i] : 0;
-            {
-                int r5 = c15 & 31, g5 = (c15 >> 5) & 31, b5 = (c15 >> 10) & 31;
-                int r8 = (r5 << 3) | (r5 >> 2), g8 = (g5 << 3) | (g5 >> 2), b8 = (b5 << 3) | (b5 >> 2);
-                int mx = r8 > g8 ? (r8 > b8 ? r8 : b8) : (g8 > b8 ? g8 : b8);
-                e->tlut_sub[i] = ((c15 & 0x8000) && c15 != 0) ? (uint16_t)mx : 0;
-            }
-        }
+        e->surf = surface_make(e->data, FMT_CI8, dw, dh, stride);
     } else {
         /* 15-bit direct RGB -> RGBA16 */
-        for (int row = 0; row < h; row++) {
-            int vy = (page_y + v + row) & 511;
+        for (int row = 0; row < dh; row++) {
+            const uint16_t *sv = &s_vram[((page_y + dv + row) & 511) * 1024];
             uint16_t *dst = (uint16_t*)&e->data[row * stride];
-            for (int col = 0; col < w; col++) {
-                int u_t = (u + col) & 255;
-                int vx = (page_x + u_t) & 1023;
-                dst[col] = ps1_to_rdp_color(s_vram[vy * 1024 + vx]);
-            }
+            for (int col = 0; col < dw; col++)
+                dst[col] = ps1_to_rdp_color(sv[(page_x + ((du + col) & 255)) & 1023]);
         }
-        e->surf = surface_make(e->data, FMT_RGBA16, w, h, stride);
+        e->surf = surface_make(e->data, FMT_RGBA16, dw, dh, stride);
     }
-    int texels_per_word = 4 >> format;
-    int first_word = u + w > 256 ? 0 : u / texels_per_word;
-    int end_word = ((u + w > 256 ? 256 : u + w) + texels_per_word - 1) / texels_per_word;
-    e->vram_x = page_x + first_word;
-    e->vram_w = end_word - first_word;
-    if (e->vram_x >= 1024) {
-        e->vram_x -= 1024;
-    } else if (e->vram_x + e->vram_w > 1024) {
-        e->vram_x = 0;
-        e->vram_w = 1024;
-    }
-    e->vram_y = page_y + (v + h > 256 ? 0 : v);
-    e->vram_h = v + h > 256 ? 256 : h;
 
-    /* O RDP le a RAM direto: descarregar o cache de dados da CPU (textura e paleta) */
+    /* Caixa da VRAM (em palavras) para invalidacao; se passar da borda da pagina, cobre a linha inteira dela */
+    const int tpw = 4 >> format;   /* texels por palavra */
+    if (du + dw > 256) { e->vram_x = (int16_t)page_x; e->vram_w = (int16_t)(256 / tpw); }
+    else               { e->vram_x = (int16_t)(page_x + du / tpw); e->vram_w = (int16_t)((dw + tpw - 1) / tpw); }
+    if (dv + dh > 256) { e->vram_y = (int16_t)page_y; e->vram_h = 256; }
+    else               { e->vram_y = (int16_t)(page_y + dv); e->vram_h = (int16_t)dh; }
+
+    /* O RDP le a RAM direto: descarregar o cache de dados da CPU */
     data_cache_hit_writeback(e->data, (e->surf.stride * e->surf.height + 15) & ~15);
-    data_cache_hit_writeback(e->tlut, sizeof(e->tlut));
-    data_cache_hit_writeback(e->tlut_opq, sizeof(e->tlut_opq));
-    data_cache_hit_writeback(e->tlut_stp, sizeof(e->tlut_stp));
-    data_cache_hit_writeback(e->tlut_sub, sizeof(e->tlut_sub));
-
+#ifdef HERC_PROF
+    { uint64_t d = (uint64_t)timer_ticks() - pf_t0; pf_conv_t += d; int fi = format > 2 ? 2 : format; pf_fmt_t[fi] += d; pf_fmt_px[fi] += (uint32_t)dw * dh; pf_fmt_n[fi]++; }
+#endif
     return e;
 }
 
@@ -516,30 +629,26 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint16_t clut, uint8_t forma
  * Native Primitive Drawing
  * ========================================================================= */
 /* Uma passada de desenho texturizado: modo, paleta, combinador, mistura (abr < 0 = opaco) e upload da textura.
- * PS1: abr 0 = B/2+F/2, 1 = B+F, 2 = B-F (aproximado por escurecimento), 3 = B+F/4. */
-static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, int abr,
+ * PS1: abr 0 = B/2+F/2, 1 = B+F, 2 = B-F (aproximado por escurecimento), 3 = B+F/4.
+ * Modo, paleta e textura iguais aos da passada anterior nao sao reenviados (ver s_ps / ps_invalidate). */
+static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, uint32_t tlut_gen, int abr,
                           uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code, bool shaded) {
-    rdpq_set_mode_standard();
-    rdpq_mode_filter(FILTER_POINT);
-    rdpq_mode_alphacompare(1);
-
-    #ifdef HERC_SUB_IA16
-    bool sub = (abr == 2 && tformat < 2);   /* Driver 2: escurece B*(1-intensidade); ainda nao medido no Ares */
-#else
-    bool sub = false;
+#ifdef HERC_PROF
+    pf_pass++;
 #endif
-    if (tformat == 0) {
-        rdpq_mode_tlut(sub ? TLUT_IA16 : TLUT_RGBA16);
-        rdpq_tex_upload_tlut(tlut, 0, 16);
-    } else if (tformat == 1) {
-        rdpq_mode_tlut(sub ? TLUT_IA16 : TLUT_RGBA16);
-        rdpq_tex_upload_tlut(tlut, 0, 256);
-    } else {
-        rdpq_mode_tlut(TLUT_NONE);
-    }
-
+    /* Variante de subtracao (HERC_SUB_IA16) nao usa o cache de estado */
+#ifdef HERC_SUB_IA16
+    const bool sub = (abr == 2 && tformat < 2);   /* Driver 2: escurece B*(1-intensidade); ainda nao medido no Ares */
+#else
+    const bool sub = false;
+#endif
     if (sub) {
-        /* RGB = 0, alfa = alfa do texel x intensidade da modulacao; mistura: B*(1-alfa) */
+        ps_invalidate();
+        rdpq_set_mode_standard();
+        rdpq_mode_filter(FILTER_POINT);
+        rdpq_mode_alphacompare(1);
+        rdpq_mode_tlut(TLUT_IA16);
+        rdpq_tex_upload_tlut(tlut, 0, tformat == 0 ? 16 : 256);
         uint8_t mi = r0 > g0 ? (r0 > b0 ? r0 : b0) : (g0 > b0 ? g0 : b0);
         int ma = (code & 1) ? 255 : (mi * 2 > 255 ? 255 : mi * 2);
         rdpq_set_prim_color(RGBA32(0, 0, 0, ma));
@@ -550,41 +659,81 @@ static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, int abr
     }
 
     /* Combinador: modulacao PS1 (128 = 1.0) */
-    if (shaded) {
-        rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
-    } else if ((code & 1) != 0 || (r0 >= 128 && g0 >= 128 && b0 >= 128)) {
-        rdpq_mode_combiner(RDPQ_COMBINER_TEX);
-    } else {
-        uint8_t pr = (r0 * 2 > 255) ? 255 : (r0 * 2);
-        uint8_t pg = (g0 * 2 > 255) ? 255 : (g0 * 2);
-        uint8_t pb = (b0 * 2 > 255) ? 255 : (b0 * 2);
-        rdpq_set_prim_color(RGBA32(pr, pg, pb, 255));
-        rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
+    const int kind = shaded ? 0 : (((code & 1) != 0 || (r0 >= 128 && g0 >= 128 && b0 >= 128)) ? 1 : 2);
+    uint8_t pr = 0, pg = 0, pb = 0;
+    if (kind == 2) {
+        pr = (r0 * 2 > 255) ? 255 : (r0 * 2);
+        pg = (g0 * 2 > 255) ? 255 : (g0 * 2);
+        pb = (b0 * 2 > 255) ? 255 : (b0 * 2);
     }
 
-    if (abr < 0) {
-        rdpq_mode_blender(0);
-    } else if (abr == 0) {
-        rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
-        rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
-    } else if (abr == 1) {
-        /* B+F: o RDP nao satura a soma (da a volta no overflow e gera cores aleatorias). Como o Diablo 1,
-         * usa lerp com o que ja esta na tela: ~0,85F + 0,15B */
-        rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
-        rdpq_set_fog_color(RGBA32(0, 0, 0, 217));
-    } else if (abr == 2) {
-        /* B-F: o RDP nao subtrai; escurece o fundo em 25% (como o Diablo 1: fades e sombras sao sobreposicoes escuras) */
-        rdpq_mode_blender(RDPQ_BLENDER((FOG_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
-        rdpq_set_fog_color(RGBA32(0, 0, 0, 64));
-    } else {
-        /* B+F/4 como lerp (sem overflow): ~0,2F + 0,8B */
-        rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
-        rdpq_set_fog_color(RGBA32(0, 0, 0, 51));
+    if (!(s_ps.mode_ok && s_ps.tformat == tformat && s_ps.abr == abr && s_ps.kind == kind &&
+          (kind != 2 || (s_ps.pr == pr && s_ps.pg == pg && s_ps.pb == pb)))) {
+#ifdef HERC_PROF
+        uint64_t pf_m0 = (uint64_t)timer_ticks(); pf_modeset++;
+#endif
+        rdpq_set_mode_standard();
+        rdpq_mode_filter(FILTER_POINT);
+        rdpq_mode_alphacompare(1);
+        rdpq_mode_tlut(tformat < 2 ? TLUT_RGBA16 : TLUT_NONE);
+
+        if (kind == 0) {
+            rdpq_mode_combiner(RDPQ_COMBINER_TEX_SHADE);
+        } else if (kind == 1) {
+            rdpq_mode_combiner(RDPQ_COMBINER_TEX);
+        } else {
+            rdpq_set_prim_color(RGBA32(pr, pg, pb, 255));
+            rdpq_mode_combiner(RDPQ_COMBINER_TEX_FLAT);
+        }
+
+        if (abr < 0) {
+            rdpq_mode_blender(0);
+        } else if (abr == 0) {
+            rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
+            rdpq_set_fog_color(RGBA32(0, 0, 0, 128));
+        } else if (abr == 1) {
+            /* B+F: o RDP nao satura a soma (da a volta no overflow e gera cores aleatorias). Como o Diablo 1,
+             * usa lerp com o que ja esta na tela: ~0,85F + 0,15B */
+            rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
+            rdpq_set_fog_color(RGBA32(0, 0, 0, 217));
+        } else if (abr == 2) {
+            /* B-F: o RDP nao subtrai; escurece o fundo em 25% (como o Diablo 1: fades e sombras sao sobreposicoes escuras) */
+            rdpq_mode_blender(RDPQ_BLENDER((FOG_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
+            rdpq_set_fog_color(RGBA32(0, 0, 0, 64));
+        } else {
+            /* B+F/4 como lerp (sem overflow): ~0,2F + 0,8B */
+            rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, FOG_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
+            rdpq_set_fog_color(RGBA32(0, 0, 0, 51));
+        }
+#ifdef HERC_PROF
+        pf_mode_t += (uint64_t)timer_ticks() - pf_m0;
+#endif
+        s_ps.mode_ok = true;
+        s_ps.tformat = tformat; s_ps.abr = abr; s_ps.kind = kind; s_ps.pr = pr; s_ps.pg = pg; s_ps.pb = pb;
     }
 
-    rdpq_tex_upload(TILE0, &e->surf, NULL);
+    if (tformat < 2 && !(s_ps.tlut_ok && s_ps.tlut == tlut && s_ps.tlut_gen == tlut_gen)) {
+#ifdef HERC_PROF
+        uint64_t pf_l0 = (uint64_t)timer_ticks(); pf_tlutup++;
+#endif
+        rdpq_tex_upload_tlut(tlut, 0, tformat == 0 ? 16 : 256);
+#ifdef HERC_PROF
+        pf_tlutup_t += (uint64_t)timer_ticks() - pf_l0;
+#endif
+        s_ps.tlut_ok = true; s_ps.tlut = tlut; s_ps.tlut_gen = tlut_gen;
+    }
+    if (!(s_ps.tex_ok && s_ps.tex == e && s_ps.tex_gen == e->gen)) {
+#ifdef HERC_PROF
+        uint64_t pf_u0 = (uint64_t)timer_ticks(); pf_texup++;
+#endif
+        rdpq_tex_upload(TILE0, &e->surf, NULL);
+#ifdef HERC_PROF
+        pf_texup_t += (uint64_t)timer_ticks() - pf_u0;
+#endif
+        s_ps.tex_ok = true; s_ps.tex = e; s_ps.tex_gen = e->gen;
+    }
 }
-static void draw_sprt(int16_t x0, int16_t y0, int16_t w, int16_t h,
+static void draw_sprt_impl(int16_t x0, int16_t y0, int16_t w, int16_t h,
                       uint8_t u0, uint8_t v0, uint16_t tpage, uint16_t clut,
                       uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code) {
     if (w <= 0 || h <= 0) return;
@@ -597,20 +746,23 @@ static void draw_sprt(int16_t x0, int16_t y0, int16_t w, int16_t h,
     int abr = (tpage >> 5) & 3;
     for (int tile_x = 0; tile_x < w; tile_x += 256) {
         int tile_w = w - tile_x < 256 ? w - tile_x : 256;
-        int max_h = texture_budget(tformat) / texture_pitch(tformat, tile_w);
+        int max_h = texture_budget(tformat) / texture_pitch(tformat, tile_w + tex_slack(tformat));
         if (max_h > 256) max_h = 256;
         for (int tile_y = 0; tile_y < h; tile_y += max_h) {
             int tile_h = h - tile_y < max_h ? h - tile_y : max_h;
             int draw_x = x0 + tile_x;
             int draw_y = y0 + tile_y;
-            TexCacheEntry *e = tex_cache_get(tpage, clut, tformat, u0 + tile_x, v0 + tile_y, tile_w, tile_h);
+            TexCacheEntry *e = tex_cache_get(tpage, tformat, u0 + tile_x, v0 + tile_y, tile_w, tile_h);
             if (!e) continue;
+            PalEntry *pe = pal_cache_get(clut, tformat);
+            const int s_off = u0 + tile_x - e->u;   /* a regiao decodificada comeca em (e->u, e->v) */
+            const int t_off = v0 + tile_y - e->v;
 
             for (int pass = 0; pass < passes; pass++) {
-                uint16_t *tl = (passes == 2) ? (pass == 0 ? e->tlut_opq : e->tlut_stp) : e->tlut;
+                uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
                 int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
-                herc_tex_pass(e, tformat, tl, blend, r0, g0, b0, code, false);
-                rdpq_texture_rectangle(TILE0, draw_x, draw_y, draw_x + tile_w, draw_y + tile_h, 0, 0);
+                herc_tex_pass(e, tformat, tl, pe ? pe->gen : 0, blend, r0, g0, b0, code, false);
+                rdpq_texture_rectangle(TILE0, draw_x, draw_y, draw_x + tile_w, draw_y + tile_h, s_off, t_off);
             }
         }
     }
@@ -655,10 +807,13 @@ static int tri_clip_to_tile(const PolyV *tri, float u0, float u1, float v0, floa
     return n < 3 ? 0 : n;
 }
 
-static void draw_textured_poly(int n_verts, const int16_t *x, const int16_t *y,
+static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t *y,
                                const uint8_t *u, const uint8_t *v,
                                uint16_t tpage, uint16_t clut,
                                const uint8_t colors[4][3], uint8_t code) {
+#ifdef HERC_PROF
+    pf_poly++;
+#endif
     bool shaded = (code & 0x11) == 0x10;
     const rdpq_trifmt_t *triangle_format = shaded ? &TRIFMT_SHADE_TEX : &TRIFMT_TEX;
     const int tex_offset = shaded ? 6 : 2;
@@ -702,7 +857,7 @@ static void draw_textured_poly(int n_verts, const int16_t *x, const int16_t *y,
     /* Maior tile que cabe na TMEM (linhas alinhadas a 8 bytes; CI4/CI8 dividem a TMEM com a paleta) */
     int tw = W, th = H;
     for (;;) {
-        if (texture_pitch(tformat, tw) * th <= texture_budget(tformat)) break;
+        if (texture_pitch(tformat, tw + tex_slack(tformat)) * th <= texture_budget(tformat)) break;
         if (tw >= th) tw = (tw + 1) / 2; else th = (th + 1) / 2;
     }
     bool split_texture = tw < W || th < H;
@@ -744,15 +899,18 @@ static void draw_textured_poly(int n_verts, const int16_t *x, const int16_t *y,
                 if (!any) continue;
             }
 
-            TexCacheEntry *e = tex_cache_get(tpage, clut, tformat, min_u + tx, min_v + ty, w, h);
+            TexCacheEntry *e = tex_cache_get(tpage, tformat, min_u + tx, min_v + ty, w, h);
             if (!e) continue;
+            PalEntry *pe = pal_cache_get(clut, tformat);
+            const float u_off = (float)(min_u + tx - e->u);   /* regiao decodificada comeca em (e->u, e->v) */
+            const float v_off = (float)(min_v + ty - e->v);
 
             int passes = ((code & 2) && tformat < 2) ? 2 : 1;
             int abr = (tpage >> 5) & 3;
             for (int pass = 0; pass < passes; pass++) {
-                uint16_t *tl = (passes == 2) ? (pass == 0 ? e->tlut_opq : e->tlut_stp) : e->tlut;
+                uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
                 int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
-                herc_tex_pass(e, tformat, tl, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
+                herc_tex_pass(e, tformat, tl, pe ? pe->gen : 0, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
                 for (int t = 0; t < ntri; t++) {
                     int n = cn[t];
                     if (!n) continue;
@@ -767,12 +925,18 @@ static void draw_textured_poly(int n_verts, const int16_t *x, const int16_t *y,
                             vt[i][4] = vertex->rgb[2];
                             vt[i][5] = 1.0f;
                         }
-                        vt[i][tex_offset] = vertex->u - tu0;
-                        vt[i][tex_offset + 1] = vertex->v - tv0;
+                        vt[i][tex_offset] = vertex->u - tu0 + u_off;
+                        vt[i][tex_offset + 1] = vertex->v - tv0 + v_off;
                         vt[i][tex_offset + 2] = 1.0f;
                     }
+#ifdef HERC_PROF
+                    uint64_t pf_g0 = (uint64_t)timer_ticks();
+#endif
                     for (int i = 1; i + 1 < n; i++)
                         rdpq_triangle(triangle_format, vt[0], vt[i], vt[i + 1]);
+#ifdef HERC_PROF
+                    pf_tri_t += (uint64_t)timer_ticks() - pf_g0;
+#endif
                 }
             }
         }
@@ -780,6 +944,23 @@ static void draw_textured_poly(int n_verts, const int16_t *x, const int16_t *y,
 }
 static void move_image(int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t dst_x, int16_t dst_y);
 
+#ifdef HERC_PROF
+static void draw_textured_poly(int n_verts, const int16_t *x, const int16_t *y, const uint8_t *u, const uint8_t *v,
+                               uint16_t tpage, uint16_t clut, const uint8_t colors[4][3], uint8_t code) {
+    uint64_t t0 = (uint64_t)timer_ticks();
+    draw_textured_poly_impl(n_verts, x, y, u, v, tpage, clut, colors, code);
+    pf_poly_t += (uint64_t)timer_ticks() - t0;
+}
+static void draw_sprt(int16_t x0, int16_t y0, int16_t w, int16_t h, uint8_t u0, uint8_t v0, uint16_t tpage, uint16_t clut,
+                      uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code) {
+    uint64_t t0 = (uint64_t)timer_ticks(); pf_sprt_n++;
+    draw_sprt_impl(x0, y0, w, h, u0, v0, tpage, clut, r0, g0, b0, code);
+    pf_sprt_t += (uint64_t)timer_ticks() - t0;
+}
+#else
+#define draw_textured_poly draw_textured_poly_impl
+#define draw_sprt draw_sprt_impl
+#endif
 static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
     /* SetDrawMove prefixes the VRAM copy command with a texture-cache flush. */
     if (code == 0x01 && len == 5) {
@@ -843,6 +1024,10 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
     }
 
     s_prims_since_present = true; /* primitiva de desenho (nao so estado): ha conteudo novo para apresentar */
+
+    /* Tudo que nao for poligono ou sprite texturizado muda o modo do RDP por conta propria */
+    if (!((code & 0x04) && (type == 0x20 || type == 0x30 || type == 0x60 || type == 0x70)))
+        ps_invalidate();
 
     /* Polygons (0x20..0x3F) */
     if (type == 0x20 || type == 0x30) {
@@ -1417,6 +1602,7 @@ static void do_clear_image(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t r
         if (by1 > buffer->h) by1 = buffer->h;
         if (bx1 > bx0 && by1 > by0) {
             if (s_rdpq_attached) { rdpq_detach(); s_rdpq_attached = false; }
+            ps_invalidate();
             rdpq_attach(&s_ps1_fb[s_log2phys[i]], NULL);
             rdpq_set_scissor(bx0, by0, bx1, by1);
             rdpq_set_mode_fill(RGBA32(r, g, b, 255));
@@ -1451,6 +1637,9 @@ void herc_DrawOTag(CPUState* cpu) {
     uint32_t p = cpu->gpr[4];
     uint32_t count = 0;
     uint32_t drawn = 0;
+#ifdef HERC_PROF
+    uint64_t pf_d0 = (uint64_t)timer_ticks();
+#endif
     while (p && (p & 0x00FFFFFF) != 0x00FFFFFF && count < 16384) {
         uint32_t p_addr = 0x80000000 | (p & 0x00FFFFFF);
         uint32_t tag = n64_mem_read_u32(p_addr);
@@ -1466,6 +1655,10 @@ void herc_DrawOTag(CPUState* cpu) {
         p = next;
         count++;
     }
+#ifdef HERC_PROF
+    pf_draw_t += (uint64_t)timer_ticks() - pf_d0;
+    { static uint32_t pf_nodes = 0; pf_nodes += count; (void)pf_nodes; }
+#endif
     if (drawn > 0) {
         static int s_otag_diag_count = 0;
         if (s_otag_diag_count < 25) {
