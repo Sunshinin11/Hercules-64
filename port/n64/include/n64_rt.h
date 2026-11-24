@@ -44,8 +44,9 @@ extern uint32_t g_n64_ram[(0x200000 + 0x400) / 4];
 extern uint32_t g_n64_engine;
 extern uint32_t g_n64_level;
 
-/* Trampoline depth, execution stack tracking, and diagnostic dumps */
+/* Trampoline depth, direct call depth, execution stack tracking, and diagnostic dumps */
 extern volatile int g_trampoline_depth;
+extern int g_herc_direct_depth;
 bool n64_images_on_stack(void);
 void n64_dump_trampoline_pcs(void);
 void n64_unload_overlay(void);

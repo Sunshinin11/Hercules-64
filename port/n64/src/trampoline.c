@@ -5,6 +5,7 @@
 
 CPUState* g_current_cpu = NULL;
 volatile int g_trampoline_depth = 0;
+int g_herc_direct_depth = 0;
 
 #define TRAMPOLINE_MAX_DEPTH 32
 static uint32_t s_trampoline_pcs[TRAMPOLINE_MAX_DEPTH];

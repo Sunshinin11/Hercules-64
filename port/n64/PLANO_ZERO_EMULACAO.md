@@ -152,3 +152,18 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
   - `n64_mmio_trap` permanece implementado e declarado caso outras camadas precisem dele.
 
 - F1b+F2 validadas 24/11: acessos a memoria do guest inline (always_inline), sem teste de faixa nem trap; RAM+scratchpad em bloco unico. Troca de imagem fecha a imagem sobrescrita antes do dlopen (o titulo chama o carregador do executavel base, que grava o engine1 por cima dele: quadro morto, como no PS1), com guarda de geracao no retorno do call_by_address. Carga: titulo 2,25 MB, engine1 1,99 MB, ov1 0,45 MB; heap livre na fase 1,33 MB. 254 s sem trap; FPS inicio da fase 8-10 (antes 6-9), depois 10-11.
+
+### F3a – Chamadas diretas intra-imagem (pós-processador direct_calls.awk)
+- **Implementação**:
+  - Pós-processador `tools/direct_calls.awk` aplicado na regra `$(BUILD_DIR)/dso/%.o` do Makefile como último passo antes da compilação de cada uma das 14 imagens DSO (`overlays_title`, `overlays_engine1`, `overlays_engine3`, `overlays_ov1`..`ov11`). Para `overlays_engine1`, roda após a substituição das funções de projeção por `engine1-native.awk`, herdando os nomes nativos `herc_native_*` da tabela de despacho.
+  - Passada 1 (`NR == FNR`): indexa as entradas da tabela de despacho da imagem `k_n64_dispatch_X` (mapeamento endereço MIPS `0xTu` -> nome de função C), cataloga rótulos `block_XXXXXXXX:` existentes em cada função compilada, e registra declarações existentes no topo do arquivo.
+  - Passada 2 (`NR > FNR`):
+    - Emite `extern int g_herc_direct_depth;` no topo do arquivo gerado (após `#include "n64_rt.h"`) e protótipos `extern void NOME(CPUState* cpu);` para símbolos de destino referenciados em chamadas diretas que ainda não possuam declaração prévia na unidade de tradução.
+    - Para cada chamada `cpu->pc = 0xTu; return; /* CPS jal */` que possui `cpu->gpr[31] = 0xRu; /* jal link */` registrado na mesma função, onde o alvo `T` existe na tabela de despacho da imagem e o rótulo `block_R` existe na função chamadora, substitui a linha por chamada direta com guarda de profundidade:
+      `{ if (__builtin_expect(g_herc_direct_depth < 48, 1)) { g_herc_direct_depth++; cpu->pc = 0xTu; NOME_T(cpu); g_herc_direct_depth--; if (cpu->pc == 0xRu) { cpu->pc = 0; goto block_R; } return; } cpu->pc = 0xTu; return; }`
+    - Caso qualquer condição não seja atendida (ex.: alvo pertencente a outra imagem ou ao executável base, retorno indireto, ou salto para fora da função), a instrução original de retorno ao trampolim é integralmente mantida.
+    - Bloco `END`: reporta em `stderr` o total de chamadas convertidas e mantidas por DSO durante a compilação.
+  - Runtime: `int g_herc_direct_depth = 0;` definido em `src/trampoline.c` e declarado em `include/n64_rt.h`. Exportado para os DSOs através do linker e da tabela de símbolos `.externs`.
+  - Semântica: chamadas diretas preservam integralmente a semântica de CPS caso ocorra retorno a outro endereço ou transferência de controle entre imagens; se a profundidade ultrapassar 48 quadros, o chaveamento regride transparentemente ao despacho via trampolim.
+
+- F3a validada 24/11: chamadas diretas na mesma imagem (tools/direct_calls.awk): engine1 1352/1604, titulo 2131/2788, engine3 895/1077; overlays de fase quase nada (chamam a engine, outra imagem). engine1 carregado 2,15 MB; heap na fase 1,16 MB. 254 s sem trap; FPS inicio 9-10, depois 11-12.

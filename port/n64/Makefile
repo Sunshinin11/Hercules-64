@@ -65,10 +65,10 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 	$(N64_CC) $(N64_CFLAGS) -c $(BUILD_DIR)/gen/$*.r.c -o $@
 
 # Objetos dos DSOs: compilados com -G 0 -DN64_DSO e cpu restrict.
-# Para overlays_engine1, aplica ferramentas awk e sed de projecao nativa.
+# Aplica ferramentas awk e sed de projecao nativa (engine1) e chamadas diretas (todos).
 $(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk include/herc_native_mesh.h
 
-$(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c
+$(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk
 	@mkdir -p $(dir $@)
 	@echo "    [DSO_CC] $<"
 	@sed -E 's/^(void [A-Za-z0-9_]+\(CPUState\*) cpu\)$$/\1 restrict cpu)/' $< > $(BUILD_DIR)/dso/$*.r.c
@@ -76,6 +76,8 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c
 	    awk -f tools/engine1-native.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.native.c && \
 	    mv $(BUILD_DIR)/dso/$*.native.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
+	@awk -f tools/direct_calls.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.direct.c && \
+	    mv $(BUILD_DIR)/dso/$*.direct.c $(BUILD_DIR)/dso/$*.r.c
 	$(N64_CC) $(N64_CFLAGS) -G 0 -DN64_DSO -c $(BUILD_DIR)/dso/$*.r.c -o $@
 
 # Regra de link dos 14 DSOs para a pasta filesystem/
