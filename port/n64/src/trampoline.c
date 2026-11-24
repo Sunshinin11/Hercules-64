@@ -139,6 +139,7 @@ void herc_prof_dump(void) {
         if (bi < 0) break;
         top[nt++] = (uint32_t)bi;
     }
+    { extern uint64_t g_pf_gte_t[4]; extern uint32_t g_pf_gte_n[4]; debugf("[PROF] GTE: rtps %lums/%lu rtpt %lums/%lu nclip %lums/%lu\n", (unsigned long)(g_pf_gte_t[0]*1000ull/TICKS_PER_SECOND), (unsigned long)g_pf_gte_n[0], (unsigned long)(g_pf_gte_t[1]*1000ull/TICKS_PER_SECOND), (unsigned long)g_pf_gte_n[1], (unsigned long)(g_pf_gte_t[2]*1000ull/TICKS_PER_SECOND), (unsigned long)g_pf_gte_n[2]); for (int q = 0; q < 4; q++) { g_pf_gte_t[q] = 0; g_pf_gte_n[q] = 0; } }
     uint64_t tot = 0; for (int i = 0; i < 2048; i++) tot += s_pf_fn[i].t;
     debugf("[PROF] dispatch: total=%lums chamadas=%lu |", (unsigned long)(tot * 1000ull / TICKS_PER_SECOND), (unsigned long)s_pf_calls);
     for (int q = 0; q < nt; q++) { PfFn *f = &s_pf_fn[top[q]]; debugf(" %08lX:%lums/%lu", (unsigned long)f->pc, (unsigned long)(f->t * 1000ull / TICKS_PER_SECOND), (unsigned long)f->n); }

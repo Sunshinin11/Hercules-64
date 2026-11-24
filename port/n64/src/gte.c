@@ -219,21 +219,34 @@ void n64_gte_init(void) {
     gte_init_div_table();
 }
 
+#ifdef HERC_PROF
+uint64_t g_pf_gte_t[4]; uint32_t g_pf_gte_n[4];
+#define PFG(i) uint64_t pfg0 = (uint64_t)timer_ticks(); g_pf_gte_n[i]++;
+#define PFG_END(i) g_pf_gte_t[i] += (uint64_t)timer_ticks() - pfg0;
+#else
+#define PFG(i)
+#define PFG_END(i)
+#endif
 void n64_gte_rtps(void) {
+    PFG(0)
     g_gte.FLAG = 0;
     rtps_internal(g_gte.V0, true);
     set_error_flag();
+    PFG_END(0)
 }
 
 void n64_gte_rtpt(void) {
+    PFG(1)
     g_gte.FLAG = 0;
     rtps_internal(g_gte.V0, false);
     rtps_internal(g_gte.V1, false);
     rtps_internal(g_gte.V2, true);
     set_error_flag();
+    PFG_END(1)
 }
 
 void n64_gte_nclip(void) {
+    PFG(2)
     g_gte.FLAG = 0;
     int64_t x0 = (int16_t)(g_gte.SXY[0] & 0xFFFF);
     int64_t y0 = (int16_t)(g_gte.SXY[0] >> 16);
@@ -246,6 +259,7 @@ void n64_gte_nclip(void) {
     check_mac0_overflow(nclip);
     g_gte.MAC0 = (int32_t)nclip;
     set_error_flag();
+    PFG_END(2)
 }
 
 void n64_gte_mvmva(void) {

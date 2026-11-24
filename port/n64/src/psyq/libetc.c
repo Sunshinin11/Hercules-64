@@ -87,7 +87,7 @@ static void update_pad_buffer(uint32_t buf, joypad_port_t port) {
     {   /* teste (so com -D): pulsos de Start+Cross por numero de QUADRO apresentado, independente da velocidade */
         extern uint32_t psyq_get_frame_counter(void);
         uint32_t fr = psyq_get_frame_counter();
-        if (fr >= 650 && (fr % 100) < 6) btn &= ~((1u << 3) | (1u << 14));
+        if (fr >= 60 && (fr % 50) < 6) btn &= ~((1u << 3) | (1u << 14));
     }
 #endif
     n64_mem_write_u8(buf + 0, 0x00);                         /* Status: OK */
