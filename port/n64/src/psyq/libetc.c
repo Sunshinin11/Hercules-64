@@ -160,6 +160,13 @@ static void vi_handler(void) {
         debugf("[VI] vbl=%d frame=%lu stage=%d ultimo_despacho=%08lX chamadas=%lu\n", s_vbl_count, (unsigned long)psyq_get_frame_counter(), g_herc_stage, (unsigned long)herc_prof_last_pc(), (unsigned long)herc_prof_calls());
         for (int k = 0; k < 4; k++) debugf("[pad ..............................................................................................]\n");
     }
+#elif defined(HERC_FPSLOG)
+    if ((s_vbl_count % 300) == 0) {   /* pulso independente do jogo: se o [FPS] parar e isto continuar, o jogo travou */
+        extern CPUState *g_current_cpu; extern volatile int g_herc_stage;
+        debugf("[VI] vbl=%d frame=%lu stage=%d pc=%08lX ra=%08lX\n", s_vbl_count, (unsigned long)psyq_get_frame_counter(), g_herc_stage,
+               g_current_cpu ? (unsigned long)g_current_cpu->pc : 0ul, g_current_cpu ? (unsigned long)g_current_cpu->gpr[31] : 0ul);
+        for (int k = 0; k < 40; k++) debugf("[pad ..............................................................................................]\n");
+    }
 #endif
 #ifdef HERC_SHOT_FRAMES
     herc_heap_check();
