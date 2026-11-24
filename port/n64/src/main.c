@@ -1,8 +1,9 @@
-﻿#include <libdragon.h>
+#include <libdragon.h>
 #include <vi.h>
 #include <stdio.h>
 #include <string.h>
 #include "n64_rt.h"
+#include "n64_gte.h"
 
 extern CPUState* g_current_cpu;
 void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc);
@@ -40,6 +41,26 @@ int main(void) {
     HLOG("Disney's Hercules N64 Native Port (SCES-00891)\n");
     HLOG("========================================\n\n");
 
+#ifdef HERC_PROF
+    {   /* microbenchmark da GTE nativa (valores plausiveis; mede ciclos reais por chamada) */
+        extern void n64_gte_rtps(void); extern uint32_t n64_gte_read_data(uint32_t); extern void n64_gte_write_data(uint32_t, uint32_t);
+        n64_gte_init();
+        for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) g_gte.RT[i][j] = (i == j) ? 0x1000 : 0;
+        g_gte.TR[0] = 0; g_gte.TR[1] = 0; g_gte.TR[2] = 0; g_gte.H = 500; g_gte.OFX = 160 << 16; g_gte.OFY = 120 << 16;
+        g_gte.V0[0] = 100; g_gte.V0[1] = 50; g_gte.V0[2] = 300;
+        uint64_t t0 = (uint64_t)timer_ticks();
+        for (int i = 0; i < 20000; i++) n64_gte_rtps();
+        uint64_t t1 = (uint64_t)timer_ticks();
+        uint32_t acc = 0;
+        for (int i = 0; i < 20000; i++) { n64_gte_write_data(0, 0x00320064u + i); n64_gte_write_data(1, 300); n64_gte_rtps(); acc += n64_gte_read_data(14); }
+        uint64_t t2 = (uint64_t)timer_ticks();
+        debugf("[BENCH] rtps puro=%lu ciclos/chamada; vertice completo (2 write+rtps+read)=%lu ciclos acc=%lu\n",
+               (unsigned long)((t1 - t0) * 2ull / 20000ull),
+               (unsigned long)((t2 - t1) * 2ull / 20000ull), (unsigned long)acc);
+        { extern uint32_t g_gte_fast_ok, g_gte_fast_fail[8]; debugf("[BENCH] fast ok=%lu falhas: faixa=%lu div=%lu sxy32=%lu sxy16=%lu mac0=%lu ir0=%lu\n", (unsigned long)g_gte_fast_ok, (unsigned long)g_gte_fast_fail[0], (unsigned long)g_gte_fast_fail[1], (unsigned long)g_gte_fast_fail[2], (unsigned long)g_gte_fast_fail[3], (unsigned long)g_gte_fast_fail[4], (unsigned long)g_gte_fast_fail[5]); }
+        for (int k = 0; k < 40; k++) debugf("[pad ..............................................................................................]\n");
+    }
+#endif
     /* 1. Load PS-X EXE data payload from DFS into guest RAM at 0x80010000 */
     int fp = dfs_open("sces_00891.data");
     if (fp < 0) {

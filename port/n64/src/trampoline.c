@@ -139,6 +139,7 @@ void herc_prof_dump(void) {
         if (bi < 0) break;
         top[nt++] = (uint32_t)bi;
     }
+    { extern uint32_t g_gte_fast_ok, g_gte_fast_fail[8]; debugf("[PROF] GTE rapido: ok=%lu falhas faixa=%lu div=%lu sxy32=%lu sxy16=%lu mac0=%lu ir0=%lu\n", (unsigned long)g_gte_fast_ok, (unsigned long)g_gte_fast_fail[0], (unsigned long)g_gte_fast_fail[1], (unsigned long)g_gte_fast_fail[2], (unsigned long)g_gte_fast_fail[3], (unsigned long)g_gte_fast_fail[4], (unsigned long)g_gte_fast_fail[5]); g_gte_fast_ok = 0; for (int q = 0; q < 8; q++) g_gte_fast_fail[q] = 0; }
     { extern uint64_t g_pf_gte_t[4]; extern uint32_t g_pf_gte_n[4]; debugf("[PROF] GTE: rtps %lums/%lu rtpt %lums/%lu nclip %lums/%lu\n", (unsigned long)(g_pf_gte_t[0]*1000ull/TICKS_PER_SECOND), (unsigned long)g_pf_gte_n[0], (unsigned long)(g_pf_gte_t[1]*1000ull/TICKS_PER_SECOND), (unsigned long)g_pf_gte_n[1], (unsigned long)(g_pf_gte_t[2]*1000ull/TICKS_PER_SECOND), (unsigned long)g_pf_gte_n[2]); for (int q = 0; q < 4; q++) { g_pf_gte_t[q] = 0; g_pf_gte_n[q] = 0; } }
     uint64_t tot = 0; for (int i = 0; i < 2048; i++) tot += s_pf_fn[i].t;
     debugf("[PROF] dispatch: total=%lums chamadas=%lu |", (unsigned long)(tot * 1000ull / TICKS_PER_SECOND), (unsigned long)s_pf_calls);

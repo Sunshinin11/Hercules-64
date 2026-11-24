@@ -214,6 +214,50 @@ static void rtps_internal(int16_t* V, bool setMac0) {
     }
 }
 
+/* Caminho rapido da RTPS: mesmo resultado de rtps_internal quando NENHUM flag de saturacao/overflow seria ativado
+ * (a imensa maioria dos vertices). Calcula tudo em locais, confere as faixas e so entao grava o estado; se alguma
+ * condicao falhar devolve false sem ter alterado nada e o chamador usa rtps_internal (exato, com flags). */
+uint32_t g_gte_fast_ok = 0, g_gte_fast_fail[8];
+static inline bool rtps_fast(const int16_t *V, bool setMac0) {
+    const int32_t vx = V[0], vy = V[1], vz = V[2];
+    const int64_t m1 = ((int64_t)g_gte.TR[0] << 12) + (int64_t)g_gte.RT[0][0] * vx + (int64_t)g_gte.RT[0][1] * vy + (int64_t)g_gte.RT[0][2] * vz;
+    const int64_t m2 = ((int64_t)g_gte.TR[1] << 12) + (int64_t)g_gte.RT[1][0] * vx + (int64_t)g_gte.RT[1][1] * vy + (int64_t)g_gte.RT[1][2] * vz;
+    const int64_t m3 = ((int64_t)g_gte.TR[2] << 12) + (int64_t)g_gte.RT[2][0] * vx + (int64_t)g_gte.RT[2][1] * vy + (int64_t)g_gte.RT[2][2] * vz;
+    const int64_t a1 = m1 >> 12, a2 = m2 >> 12, a3 = m3 >> 12;
+    if ((uint64_t)(a1 + 0x8000) > 0xFFFFu || (uint64_t)(a2 + 0x8000) > 0xFFFFu || (uint64_t)a3 > 0x7FFFu) { g_gte_fast_fail[0]++; return false; }
+    const int32_t s1 = (int32_t)a1, s2 = (int32_t)a2, s3 = (int32_t)a3;
+    const uint32_t H = g_gte.H;
+    if ((uint32_t)s3 * 2 <= H) { g_gte_fast_fail[1]++; return false; }                 /* divisao em overflow: caminho exato */
+    const unsigned shift = (unsigned)__builtin_clz((unsigned)s3) - 16u;   /* s3 em 1..0x7FFF: clz de 16 bits */
+    const uint32_t dividend = H << shift;
+    const uint32_t divisor = (uint32_t)s3 << shift;
+    uint32_t h_div = (uint32_t)(((uint64_t)dividend * (uint32_t)gte_calc_recip((uint16_t)(divisor | 0x8000)) + 32768u) >> 16);
+    if (h_div > 0x1FFFFu) h_div = 0x1FFFFu;
+    const int64_t sx = (int64_t)g_gte.OFX + (int64_t)s1 * (int32_t)h_div;
+    const int64_t sy = (int64_t)g_gte.OFY + (int64_t)s2 * (int32_t)h_div;
+    if (sx != (int64_t)(int32_t)sx || sy != (int64_t)(int32_t)sy) { g_gte_fast_fail[2]++; return false; }
+    const int32_t px = (int32_t)(sx >> 16), py = (int32_t)(sy >> 16);
+    if ((uint32_t)(px + 0x400) > 0x7FFu || (uint32_t)(py + 0x400) > 0x7FFu) { g_gte_fast_fail[3]++; return false; }
+    int32_t mac0 = 0, ir0 = 0;
+    if (setMac0) {
+        const int64_t m0 = (int64_t)g_gte.DQA * (int32_t)h_div + g_gte.DQB;
+        if (m0 != (int64_t)(int32_t)m0) { g_gte_fast_fail[4]++; return false; }
+        mac0 = (int32_t)m0;
+        ir0 = mac0 >> 12;
+        if (ir0 < 0)      { ir0 = 0;      g_gte.FLAG |= FLAG_IR0_SAT; }   /* idem saturate_ir0 */
+        else if (ir0 > 0x1000) { ir0 = 0x1000; g_gte.FLAG |= FLAG_IR0_SAT; }
+    }
+    /* Tudo dentro das faixas: grava o estado (idem rtps_internal sem nenhum flag) */
+    g_gte.MAC1 = s1; g_gte.MAC2 = s2; g_gte.MAC3 = s3;
+    g_gte.IR1 = (int16_t)s1; g_gte.IR2 = (int16_t)s2; g_gte.IR3 = (int16_t)s3;
+    g_gte.SZ[0] = g_gte.SZ[1]; g_gte.SZ[1] = g_gte.SZ[2]; g_gte.SZ[2] = g_gte.SZ[3]; g_gte.SZ[3] = (uint16_t)s3;
+    g_gte.SXY[0] = g_gte.SXY[1]; g_gte.SXY[1] = g_gte.SXY[2];
+    g_gte.SXY[2] = (int32_t)(((uint32_t)(uint16_t)py << 16) | (uint16_t)px);
+    if (setMac0) { g_gte.MAC0 = mac0; g_gte.IR0 = (int16_t)ir0; }
+    g_gte_fast_ok++;
+    return true;
+}
+
 void n64_gte_init(void) {
     memset(&g_gte, 0, sizeof(g_gte));
     gte_init_div_table();
@@ -221,6 +265,8 @@ void n64_gte_init(void) {
 
 #ifdef HERC_PROF
 uint64_t g_pf_gte_t[4]; uint32_t g_pf_gte_n[4];
+#endif
+#ifdef HERC_PROF_GTE   /* cronometrar cada chamada tem custo proprio (timer_ticks): so ligado de proposito */
 #define PFG(i) uint64_t pfg0 = (uint64_t)timer_ticks(); g_pf_gte_n[i]++;
 #define PFG_END(i) g_pf_gte_t[i] += (uint64_t)timer_ticks() - pfg0;
 #else
@@ -230,6 +276,7 @@ uint64_t g_pf_gte_t[4]; uint32_t g_pf_gte_n[4];
 void n64_gte_rtps(void) {
     PFG(0)
     g_gte.FLAG = 0;
+    if (rtps_fast(g_gte.V0, true)) { PFG_END(0) return; }
     rtps_internal(g_gte.V0, true);
     set_error_flag();
     PFG_END(0)
@@ -238,9 +285,9 @@ void n64_gte_rtps(void) {
 void n64_gte_rtpt(void) {
     PFG(1)
     g_gte.FLAG = 0;
-    rtps_internal(g_gte.V0, false);
-    rtps_internal(g_gte.V1, false);
-    rtps_internal(g_gte.V2, true);
+    if (!rtps_fast(g_gte.V0, false)) rtps_internal(g_gte.V0, false);
+    if (!rtps_fast(g_gte.V1, false)) rtps_internal(g_gte.V1, false);
+    if (!rtps_fast(g_gte.V2, true)) rtps_internal(g_gte.V2, true);
     set_error_flag();
     PFG_END(1)
 }

@@ -42,7 +42,19 @@ static inline void herc_emit_tex_tri(const float *a, const float *b, const float
     }
     rdpq_write(20, RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE, 0xC000 | ((RDPQ_CMD_TRI | 6) << 8));
 }
-static uint32_t s_gen_counter = 0;   /* geracao: muda cada vez que uma entrada de textura/paleta e (re)preenchida */
+/* Versao inteira: x,y em 1/4 de pixel, s,t em 1/32 de texel (ja relativos ao bloco), cor RGBA ja empacotada.
+ * Nenhuma conta em float: e o caminho do poligono que cabe inteiro num bloco (a maioria). */
+static inline void herc_emit_tex_tri_i(const int16_t *px, const int16_t *py, const int16_t *ps, const int16_t *pt,
+                                       const uint32_t *rgba, int i0, int i1, int i2) {
+    __rdpq_autosync_use(AUTOSYNC_PIPE | AUTOSYNC_TILE(0) | AUTOSYNC_TMEM(0));
+    const int idx[3] = { i0, i1, i2 };
+    for (int k = 0; k < 3; k++) {
+        const int i = idx[k];
+        rspq_write(RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE_DATA, 32 * k, ((uint32_t)(uint16_t)px[i] << 16) | (uint16_t)py[i], 0, rgba[i],
+                   ((uint32_t)(uint16_t)ps[i] << 16) | (uint16_t)pt[i], 0x10000, 0x10000);
+    }
+    rdpq_write(20, RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE, 0xC000 | ((RDPQ_CMD_TRI | 6) << 8));
+}static uint32_t s_gen_counter = 0;   /* geracao: muda cada vez que uma entrada de textura/paleta e (re)preenchida */
 static inline void ps_invalidate(void) { s_ps.mode_ok = false; s_ps.tlut_ok = false; s_ps.tex_ok = false; }
 
 #ifdef HERC_PROF
@@ -870,6 +882,42 @@ static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t
     const int bu0 = min_u & ~63, bu1 = max_u & ~63;                    /* faixa de blocos que o poligono toca */
     const int bv0 = min_v - (min_v % gh), bv1 = max_v - (max_v % gh);
     const bool split_texture = (bu0 != bu1) || (bv0 != bv1);
+    if (!split_texture) {
+        /* Caminho inteiro: o poligono cabe em UM bloco. Sem floats: x,y*4, (u,v - origem do bloco)*32, cor empacotada. */
+        int16_t px[4], py[4], ps[4], pt[4];
+        uint32_t rgba[4];
+        for (int i = 0; i < n_verts; i++) {
+            px[i] = (int16_t)(x[i] * 4); py[i] = (int16_t)(y[i] * 4);
+            ps[i] = (int16_t)((u[i] - bu0) * 32); pt[i] = (int16_t)((v[i] - bv0) * 32);
+            if (shaded) {
+                uint32_t cr = colors[i][0], cg = colors[i][1], cb = colors[i][2];
+                cr = cr < 128 ? (cr * 255 + 64) >> 7 : 255;   /* idem intensidade/128 * 255 arredondado */
+                cg = cg < 128 ? (cg * 255 + 64) >> 7 : 255;
+                cb = cb < 128 ? (cb * 255 + 64) >> 7 : 255;
+                rgba[i] = (cr << 24) | (cg << 16) | (cb << 8) | 255u;
+            } else {
+                rgba[i] = 0xFFFFFFFFu;
+            }
+        }
+        TexCacheEntry *e = tex_cache_get(tpage, tformat, (uint8_t)bu0, (uint8_t)bv0);
+        PalEntry *pe = pal_cache_get(clut, tformat);
+        const int passes = ((code & 2) && tformat < 2) ? 2 : 1;
+        const int abr = (tpage >> 5) & 3;
+        for (int pass = 0; pass < passes; pass++) {
+            uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
+            int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
+            herc_tex_pass(e, tformat, tl, pe ? pe->gen : 0, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
+#ifdef HERC_PROF
+            uint64_t pf_g0 = (uint64_t)timer_ticks();
+#endif
+            herc_emit_tex_tri_i(px, py, ps, pt, rgba, 0, 1, 2);
+            if (n_verts == 4) herc_emit_tex_tri_i(px, py, ps, pt, rgba, 1, 3, 2);
+#ifdef HERC_PROF
+            pf_tri_t += (uint64_t)timer_ticks() - pf_g0;
+#endif
+        }
+        return;
+    }
 
     /* Triangulos em coordenadas continuas de textura (u-min_u, v-min_v) */
     PolyV tris[2][3];
