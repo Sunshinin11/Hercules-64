@@ -54,8 +54,22 @@ static inline void herc_emit_tex_tri_i(const int16_t *px, const int16_t *py, con
                    ((uint32_t)(uint16_t)ps[i] << 16) | (uint16_t)pt[i], 0x10000, 0x10000);
     }
     rdpq_write(20, RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE, 0xC000 | ((RDPQ_CMD_TRI | 6) << 8));
+}/* Carga direta do bloco (2 KB) na TMEM com LOAD_BLOCK, como o rdpq_tex_upload faz, sem o preparo generico dele:
+ * os blocos tem tamanho e formato fixos, entao as tiles so precisam ser reconfiguradas quando o formato muda. */
+static int s_tcfg_fmt = -1;
+static inline void herc_tmem_load(const void *data, int tformat) {
+    const int pitch = tformat == 0 ? 32 : tformat == 1 ? 64 : 128;
+    const int gh = tformat == 0 ? 64 : tformat == 1 ? 32 : 16;
+    if (s_tcfg_fmt != tformat) {
+        rdpq_set_tile(TILE1, FMT_RGBA16, 0, 0, NULL);   /* tile interna da carga (LOAD_BLOCK exige pitch 0) */
+        rdpq_set_tile(TILE0, tformat == 0 ? FMT_CI4 : tformat == 1 ? FMT_CI8 : FMT_RGBA16, 0, pitch, NULL);
+        rdpq_set_tile_size(TILE0, 0, 0, 64, gh);
+        s_tcfg_fmt = tformat;
+    }
+    rdpq_set_texture_image_raw(0, PhysicalAddr(data), FMT_RGBA16, pitch / 2, gh);
+    rdpq_load_block(TILE1, 0, 0, 1024, pitch);
 }static uint32_t s_gen_counter = 0;   /* geracao: muda cada vez que uma entrada de textura/paleta e (re)preenchida */
-static inline void ps_invalidate(void) { s_ps.mode_ok = false; s_ps.tlut_ok = false; s_ps.tex_ok = false; }
+static inline void ps_invalidate(void) { s_ps.mode_ok = false; s_ps.tlut_ok = false; s_ps.tex_ok = false; s_tcfg_fmt = -1; }
 
 #ifdef HERC_PROF
 /* Perfil (so com -DHERC_PROF): contadores por janela de 10 quadros apresentados */
@@ -754,7 +768,7 @@ static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, uint32_
 #ifdef HERC_PROF
         uint64_t pf_u0 = (uint64_t)timer_ticks(); pf_texup++;
 #endif
-        rdpq_tex_upload(TILE0, &e->surf, NULL);
+        herc_tmem_load(e->data, tformat);
 #ifdef HERC_PROF
         pf_texup_t += (uint64_t)timer_ticks() - pf_u0;
 #endif
