@@ -271,6 +271,9 @@ static void fps_draw(int buf_idx, int value) {
         }
     }
 }
+#ifdef HERC_FPSLOG
+static uint32_t pf_dummy_polys = 0;
+#endif
 static void fps_tick(int buf_idx) {
     static uint32_t t_start = 0; static int frames = 0, shown = 0;
     uint32_t now = timer_ticks();
@@ -279,6 +282,10 @@ static void fps_tick(int buf_idx) {
     if ((now - t_start) >= TICKS_PER_SECOND) {
         shown = (int)((uint64_t)frames * TICKS_PER_SECOND / (now - t_start));
         frames = 0; t_start = now;
+#ifdef HERC_FPSLOG
+        debugf("[FPS] %d (scene polys=%lu)\n", shown, (unsigned long)pf_dummy_polys);
+        for (int k = 0; k < 3; k++) debugf("[pad ..............................................................................................]\n");
+#endif
     }
     fps_draw(buf_idx, shown);
 }

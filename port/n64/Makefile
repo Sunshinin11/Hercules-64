@@ -45,6 +45,7 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	@sed -E 's/^(void [A-Za-z0-9_]+\(CPUState\*) cpu\)$$/\1 restrict cpu)/' $< > $(BUILD_DIR)/gen/$*.r.c
+	@if [ "$*" = "overlays_engine1" ]; then sed -i -E -e 's/(\{ 0x80046318u, )ov_[0-9A-F_]+_func_80046318/\1herc_native_80046318/' -e '0,/#include "n64_rt.h"/s//#include "n64_rt.h"\nextern void herc_native_80046318(CPUState*);/' $(BUILD_DIR)/gen/$*.r.c; fi
 	$(N64_CC) $(N64_CFLAGS) -c $(BUILD_DIR)/gen/$*.r.c -o $@
 
 $(BUILD_DIR)/src/%.o: $(SRC_DIR)/%.c
