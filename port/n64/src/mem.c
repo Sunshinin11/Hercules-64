@@ -1,4 +1,4 @@
-#include <stdio.h>
+﻿#include <stdio.h>
 #include <string.h>
 #include <libdragon.h>
 #include "n64_rt.h"
@@ -11,6 +11,10 @@ uint32_t g_n64_ram[0x200000 / 4] __attribute__((aligned(16)));
 uint32_t g_n64_scratchpad[0x400 / 4] __attribute__((aligned(16)));
 
 void n64_mmio_trap(uint32_t addr, int is_write, uint32_t val) {
+    HERR("[MMIO TRAP] %s addr=0x%08lX val=0x%08lX pc=0x%08lX ra=0x%08lX\n", is_write ? "WRITE" : "READ",
+         (unsigned long)addr, (unsigned long)val, g_current_cpu ? (unsigned long)g_current_cpu->pc : 0ul,
+         g_current_cpu ? (unsigned long)g_current_cpu->gpr[31] : 0ul);
+    for (int k = 0; k < 48; k++) HERR("[pad ..............................................................................................]\n");
     HLOG("\n[MMIO TRAP] %s addr=0x%08lX val=0x%08lX\n",
            is_write ? "WRITE" : "READ", (unsigned long)addr, (unsigned long)val);
     if (g_current_cpu) {
@@ -34,6 +38,7 @@ void n64_mmio_trap(uint32_t addr, int is_write, uint32_t val) {
 
 void n64_trap_bad_pc(uint32_t pc) {
     HERR("\n[BAD PC TRAP] pc=0x%08lX\n", (unsigned long)pc);
+    for (int k = 0; k < 48; k++) HERR("[pad ..............................................................................................]\n");
     if (g_current_cpu) {
         HERR("  $ra=0x%08lX  $sp=0x%08lX  $gp=0x%08lX  $a0=0x%08lX  $v0=0x%08lX\n",
                (unsigned long)g_current_cpu->gpr[31],

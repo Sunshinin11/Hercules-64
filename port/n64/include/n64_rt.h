@@ -12,7 +12,7 @@
 #define HLOG(...) ((void)0)
 #endif
 /* Erros fatais (trap de PC invalido): visiveis tambem nas builds de captura */
-#if defined(HERC_DEBUG_LOG) || defined(HERC_SHOT_FRAMES)
+#if defined(HERC_DEBUG_LOG) || defined(HERC_SHOT_FRAMES) || defined(HERC_FPSLOG)
 #define HERR(...) debugf(__VA_ARGS__)
 #else
 #define HERR(...) ((void)0)
