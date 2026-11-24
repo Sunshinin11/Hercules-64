@@ -37,7 +37,7 @@ CXX := $(N64_CXX)
 CFLAGS  := $(N64_CFLAGS)
 
 # (medido: -O2 no runtime melhora a GTE em ~8% mas custa ~27 KB de RAM, e o heap livre e de poucas dezenas de KB;
-#  por isso tudo fica em -Os)
+#  por isso o runtime permanece em -Os)
 
 # Funcoes geradas: cpu declarado restrict (nada mais aponta para o CPUState dentro da funcao), assim o compilador pode
 # manter os registros do guest em registradores do host entre as escritas na RAM do guest.
@@ -47,6 +47,9 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 	@sed -E 's/^(void [A-Za-z0-9_]+\(CPUState\*) cpu\)$$/\1 restrict cpu)/' $< > $(BUILD_DIR)/gen/$*.r.c
 	@if [ "$*" = "overlays_engine1" ]; then sed -i -E -e 's/(\{ 0x80046318u, )ov_[0-9A-F_]+_func_80046318/\1herc_native_80046318/' -e '0,/#include "n64_rt.h"/s//#include "n64_rt.h"\nextern void herc_native_80046318(CPUState*);/' $(BUILD_DIR)/gen/$*.r.c; fi
 	$(N64_CC) $(N64_CFLAGS) -c $(BUILD_DIR)/gen/$*.r.c -o $@
+
+# Compila a projecao nativa com os mesmos flags usados na medicao.
+$(BUILD_DIR)/src/native_hot.o: N64_CFLAGS += -O2
 
 $(BUILD_DIR)/src/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)
