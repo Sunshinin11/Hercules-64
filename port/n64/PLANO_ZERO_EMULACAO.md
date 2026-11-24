@@ -167,3 +167,23 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
   - Semântica: chamadas diretas preservam integralmente a semântica de CPS caso ocorra retorno a outro endereço ou transferência de controle entre imagens; se a profundidade ultrapassar 48 quadros, o chaveamento regride transparentemente ao despacho via trampolim.
 
 - F3a validada 24/11: chamadas diretas na mesma imagem (tools/direct_calls.awk): engine1 1352/1604, titulo 2131/2788, engine3 895/1077; overlays de fase quase nada (chamam a engine, outra imagem). engine1 carregado 2,15 MB; heap na fase 1,16 MB. 254 s sem trap; FPS inicio 9-10, depois 11-12.
+
+### F3b – Registradores do guest em variáveis locais (pós-processador local_regs.awk)
+- **Implementação**:
+  - Pós-processador `tools/local_regs.awk` aplicado na regra `$(BUILD_DIR)/dso/%.o` do Makefile como último passo antes da compilação de cada uma das 14 imagens DSO (`overlays_title`, `overlays_engine1`, `overlays_engine3`, `overlays_ov1`..`ov11`), executando após `direct_calls.awk` (e após `engine1-native.awk` no `overlays_engine1`).
+  - Passada 1 (`NR == FNR`):
+    - Escaneia cada função `void NOME(CPUState* [restrict] cpu)`.
+    - Determina o conjunto `U` de registradores guest (1..31) referenciados como `cpu->gpr[N]` e o conjunto `W` dos que são escritos (lado esquerdo de atribuição: `=`, `+=`, etc., excluindo comparações).
+    - Registrador `cpu->gpr[0]` (hardwired zero) é excluído de `U` e `W`.
+    - Detecta construções inseguras (`&cpu->gpr`, índices não constantes ou macros) marcando a função para ser mantida intacta.
+  - Passada 2 (`NR > FNR`):
+    - Logo após a chave de abertura `{` de cada função segura (antes de `if (cpu->pc != 0u)` e da tabela de saltos de continuação), declara e carrega `uint32_t rN = cpu->gpr[N];` para todo `N` pertencente a `U`.
+    - Atribuições a `cpu->gpr[0]` são descartadas mantendo efeitos colaterais com `(void)(RHS);` e todos os usos residuais de `cpu->gpr[0]` como rvalue são substituídos por `0u`.
+    - Substitui todas as referências `cpu->gpr[N]` (1..31) no corpo da função pelas variáveis locais `rN`.
+    - Sincronização nas fronteiras:
+      - Em saídas (`return;`, `cpu->pc = X; return;`, `default: cpu->pc = _cont; n64_trap_bad_pc(_cont); return;`): grava `cpu->gpr[N] = rN;` para todo `N` em `W` antes do retorno.
+      - Em instruções simples que chamam funções passando `cpu` (`herc_*`, `call_by_address`, funções nativas de projeção/origem/continuação): encapsula a chamada em bloco `{ spill; instrucao; reload; }`, gravando `W` antes da chamada e recarregando `U` de `cpu->gpr` logo após a chamada.
+      - No bloco de chamada direta de `direct_calls.awk` (`{ if (__builtin_expect(g_herc_direct_depth < 48, 1)) { ... TARGET(cpu); ... goto block_R; } return; } cpu->pc = ...; return; }`): insere o spill antes e o reload logo após a chamada interna `TARGET(cpu)` (garantindo que o desvio `goto block_R` execute com as variáveis locais já atualizadas), e insere o spill antes de cada um dos dois `return;` do bloco.
+    - Bloco `END`: reporta em `stderr` o total de funções convertidas, funções mantidas intactas e o número de pontos de sincronização por imagem.
+
+- F3b validada 24/11: registradores do guest em variaveis locais (tools/local_regs.awk): engine1 8792/8913 funcoes, titulo 11405/11579, engine3 7002/7079. 251 s sem trap. FPS sem mudanca mensuravel (inicio 9-10, depois 11-12): o restrict ja dava quase o mesmo. Heap na fase 1,12 MB.
