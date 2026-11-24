@@ -125,6 +125,7 @@ typedef struct {
 
 static HercDrawEnv s_cur_drawenv;
 static HercDispEnv s_cur_dispenv;
+static uint32_t s_drawenv_gen = 1u;
 static int s_disp_mask = 0;
 
 /* Explicit double buffering framebuffers */
@@ -1153,6 +1154,7 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
         }
         if (code == 0xE3 || code == 0xE4)
             apply_draw_scissor(false);
+        s_drawenv_gen++;
         return;
     }
 
@@ -1414,6 +1416,7 @@ void herc_ResetGraph(CPUState* cpu) {
     s_disp_mask = 0;
     memset(&s_cur_drawenv, 0, sizeof(s_cur_drawenv));
     memset(&s_cur_dispenv, 0, sizeof(s_cur_dispenv));
+    s_drawenv_gen++;
     HLOG("[PSYQ] ResetGraph(%d)\n", mode);
     cpu->gpr[2] = 0;
 }
@@ -1440,6 +1443,7 @@ void herc_SetDefDrawEnv(CPUState* cpu) {
             (y == 0 || y == h)) {
             s_draw_buffers[0] = (HercRect){0, 0, w, h};
             s_draw_buffers[1] = (HercRect){0, h, w, h};
+            s_drawenv_gen++;
         }
         n64_mem_write_u16(env_ptr + 0x00, (uint16_t)x);
         n64_mem_write_u16(env_ptr + 0x02, (uint16_t)y);
@@ -1514,6 +1518,7 @@ void herc_PutDrawEnv(CPUState* cpu) {
             s_rdpq_attached = false;
         }
         s_draw_buf_idx = new_target;
+        s_drawenv_gen++;
         apply_draw_scissor(true);
 
         HLOG("[PSYQ] PutDrawEnv(0x%08lX) target=buf%d clip=[%d,%d,%d,%d] ofs=[%d,%d] tpage=0x%04X isbg=%d rgb=[%u,%u,%u]\n",
@@ -1779,7 +1784,33 @@ typedef struct {
     int16_t head;
 } NativeOtBucket;
 
-static HercNativePrim s_ot_pool[NATIVE_OT_POOL_SIZE];
+typedef struct {
+    uint32_t rgba[4];
+    int16_t px[4];
+    int16_t py[4];
+    int16_t ps[4];
+    int16_t pt[4];
+    int16_t push_ofx;
+    int16_t push_ofy;
+    uint8_t tformat;
+    uint8_t bu;
+    uint8_t bv;
+    uint8_t passes;
+    int8_t abr;
+    int8_t blend0;
+    uint8_t single_block;
+    uint8_t shaded;
+    HercNativePrim prim;
+} NativeOtEntry;
+
+typedef struct {
+    uint32_t env_gen;
+    int ofx, ofy;
+    bool clip_active;
+    int left4, top4, right4, bottom4;
+} NativeDrawCtx;
+
+static NativeOtEntry s_ot_pool[NATIVE_OT_POOL_SIZE];
 static int16_t s_ot_next[NATIVE_OT_POOL_SIZE];
 static NativeOtBucket s_ot_map[NATIVE_OT_HASH_SIZE];
 static uint32_t s_ot_present[NATIVE_OT_HASH_SIZE / 32];
@@ -1787,6 +1818,33 @@ static uint32_t s_ot_gen = 1u;
 static int s_ot_count = 0;
 static uint32_t s_ot_min_key = 0;
 static uint32_t s_ot_max_key = 0;
+
+static inline void native_draw_ctx_refresh(NativeDrawCtx *ctx) {
+    if (__builtin_expect(ctx->env_gen == s_drawenv_gen, 1)) return;
+    ctx->env_gen = s_drawenv_gen;
+    const HercRect *buffer = &s_draw_buffers[s_draw_buf_idx];
+    const HercRect *clip = &s_cur_drawenv.clip;
+    ctx->ofx = s_cur_drawenv.ofs[0];
+    ctx->ofy = s_cur_drawenv.ofs[1] - buffer->y;
+    int left = clip->x;
+    int top = clip->y - buffer->y;
+    int right = left + clip->w;
+    int bottom = top + clip->h;
+    if (clip->w > 0 && clip->h > 0 && right > 0 && bottom > 0 &&
+        left < buffer->w && top < buffer->h) {
+        if (left < 0) left = 0;
+        if (top < 0) top = 0;
+        if (right > buffer->w) right = buffer->w;
+        if (bottom > buffer->h) bottom = buffer->h;
+        ctx->clip_active = true;
+        ctx->left4 = left * 4;
+        ctx->top4 = top * 4;
+        ctx->right4 = right * 4;
+        ctx->bottom4 = bottom * 4;
+    } else {
+        ctx->clip_active = false;
+    }
+}
 
 static inline uint32_t native_ot_hash(uint32_t key) {
     return (((key >> 2) * 2654435761u) >> 20) & NATIVE_OT_HASH_MASK;
@@ -1852,7 +1910,60 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
     }
 
     int idx = s_ot_count++;
-    s_ot_pool[idx] = *p;
+    NativeOtEntry *e = &s_ot_pool[idx];
+    e->prim = *p;
+
+    const int n_verts = p->n_verts;
+    int tformat = (p->tpage >> 7) & 3;
+    if (tformat > 2) tformat = 0;
+
+    uint8_t min_u = p->u[0], max_u = p->u[0], min_v = p->v[0], max_v = p->v[0];
+    for (int i = 1; i < n_verts; i++) {
+        if (p->u[i] < min_u) min_u = p->u[i];
+        if (p->u[i] > max_u) max_u = p->u[i];
+        if (p->v[i] < min_v) min_v = p->v[i];
+        if (p->v[i] > max_v) max_v = p->v[i];
+    }
+    const int gh = (tformat == 0) ? 64 : (tformat == 1) ? 32 : 16;
+    const int bu0 = min_u & ~63, bu1 = max_u & ~63;
+    const int bv0 = min_v & ~(gh - 1), bv1 = max_v & ~(gh - 1);
+    const bool single_block = (bu0 == bu1) && (bv0 == bv1);
+    const bool shaded = (p->code & 0x11u) == 0x10u;
+    const int abr = (p->tpage >> 5) & 3;
+    const int passes = ((p->code & 2u) && tformat < 2) ? 2 : 1;
+
+    e->tformat = (uint8_t)tformat;
+    e->bu = (uint8_t)bu0;
+    e->bv = (uint8_t)bv0;
+    e->passes = (uint8_t)passes;
+    e->abr = (int8_t)abr;
+    e->blend0 = (int8_t)(((p->code & 2u) && passes == 1) ? abr : -1);
+    e->single_block = single_block ? 1u : 0u;
+    e->shaded = shaded ? 1u : 0u;
+
+    const int push_ofx = s_cur_drawenv.ofs[0];
+    const int push_ofy = s_cur_drawenv.ofs[1] - s_draw_buffers[s_draw_buf_idx].y;
+    e->push_ofx = (int16_t)push_ofx;
+    e->push_ofy = (int16_t)push_ofy;
+
+    if (single_block) {
+        for (int i = 0; i < n_verts; i++) {
+            e->px[i] = (int16_t)((p->x[i] + push_ofx) * 4);
+            e->py[i] = (int16_t)((p->y[i] + push_ofy) * 4);
+            e->ps[i] = (int16_t)((p->u[i] - bu0) * 32);
+            e->pt[i] = (int16_t)((p->v[i] - bv0) * 32);
+            if (shaded) {
+                uint32_t cr = p->colors[i][0], cg = p->colors[i][1], cb = p->colors[i][2];
+                cr = cr < 128 ? (cr * 255 + 64) >> 7 : 255;
+                cg = cg < 128 ? (cg * 255 + 64) >> 7 : 255;
+                cb = cb < 128 ? (cb * 255 + 64) >> 7 : 255;
+                e->rgba[i] = (cr << 24) | (cg << 16) | (cb << 8) | 255u;
+            } else {
+                e->rgba[i] = 0xFFFFFFFFu;
+            }
+        }
+    }
+
     s_ot_next[idx] = s_ot_map[h].head;
     s_ot_map[h].head = (int16_t)idx;
     if (idx == 0) {
@@ -1870,8 +1981,10 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 #endif
 }
 
-static void draw_native_prim(const HercNativePrim *np) {
-    bool is_quad = (np->n_verts == 4);
+static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
+    const HercNativePrim *np = &e->prim;
+    const int n_verts = np->n_verts;
+    bool is_quad = (n_verts == 4);
     bool is_gouraud = (np->code & 0x10u) != 0u;
     if (is_gouraud) {
         if (is_quad) s_prim_hist.poly_gt4++;
@@ -1881,18 +1994,82 @@ static void draw_native_prim(const HercNativePrim *np) {
         else s_prim_hist.poly_ft3++;
     }
 
-    int y_base = s_draw_buffers[s_draw_buf_idx].y;
-    int ofx = s_cur_drawenv.ofs[0];
-    int ofy = s_cur_drawenv.ofs[1] - y_base;
-    int16_t x[4], y[4];
-    for (int i = 0; i < np->n_verts; i++) {
-        x[i] = np->x[i] + ofx;
-        y[i] = np->y[i] + ofy;
-    }
-
     psyq_ensure_rdpq_attached();
     s_prims_since_present = true;
-    draw_textured_poly(np->n_verts, x, y, np->u, np->v, np->tpage, np->clut, np->colors, np->code);
+
+    if (__builtin_expect(!e->single_block, 0)) {
+        int16_t x[4], y[4];
+        for (int i = 0; i < n_verts; i++) {
+            x[i] = np->x[i] + ctx->ofx;
+            y[i] = np->y[i] + ctx->ofy;
+        }
+        draw_textured_poly(n_verts, x, y, np->u, np->v, np->tpage, np->clut, np->colors, np->code);
+        return;
+    }
+
+#ifdef HERC_PROF
+    uint64_t pf_t0 = (uint64_t)timer_ticks();
+    pf_poly++;
+#endif
+    int16_t adj_px[4], adj_py[4];
+    const int16_t *px = e->px;
+    const int16_t *py = e->py;
+    if (__builtin_expect(ctx->ofx != e->push_ofx || ctx->ofy != e->push_ofy, 0)) {
+        const int16_t dx4 = (int16_t)((ctx->ofx - e->push_ofx) * 4);
+        const int16_t dy4 = (int16_t)((ctx->ofy - e->push_ofy) * 4);
+        for (int i = 0; i < n_verts; i++) {
+            adj_px[i] = e->px[i] + dx4;
+            adj_py[i] = e->py[i] + dy4;
+        }
+        px = adj_px;
+        py = adj_py;
+    }
+
+    if (ctx->clip_active) {
+        unsigned outside = 15;
+        for (int i = 0; i < n_verts && outside; i++) {
+            outside &= (px[i] < ctx->left4) | ((px[i] >= ctx->right4) << 1) |
+                       ((py[i] < ctx->top4) << 2) | ((py[i] >= ctx->bottom4) << 3);
+        }
+        if (outside) {
+#ifdef HERC_PROF
+            pf_poly_t += (uint64_t)timer_ticks() - pf_t0;
+#endif
+            return;
+        }
+    }
+
+#ifdef HERC_PROF
+    extern uint64_t g_pf_part[3];
+    uint64_t pf_a = (uint64_t)timer_ticks();
+#endif
+    TexCacheEntry *tex = tex_cache_get(np->tpage, e->tformat, e->bu, e->bv);
+    PalEntry *pe = pal_cache_get(np->clut, e->tformat);
+#ifdef HERC_PROF
+    uint64_t pf_b = (uint64_t)timer_ticks();
+    g_pf_part[1] += pf_b - pf_a;
+#endif
+    const int passes = e->passes;
+    for (int pass = 0; pass < passes; pass++) {
+        uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
+        int blend = (pass == 0) ? e->blend0 : e->abr;
+        herc_tex_pass(tex, e->tformat, tl, pe ? pe->gen : 0, blend,
+                      np->colors[0][0], np->colors[0][1], np->colors[0][2],
+                      np->code, e->shaded != 0);
+#ifdef HERC_PROF
+        uint64_t pf_g0 = (uint64_t)timer_ticks();
+        g_pf_part[2] += pf_g0 - pf_b;
+        pf_b = pf_g0;
+#endif
+        herc_emit_tex_tri_i(px, py, e->ps, e->pt, e->rgba, 0, 1, 2);
+        if (is_quad) herc_emit_tex_tri_i(px, py, e->ps, e->pt, e->rgba, 1, 3, 2);
+#ifdef HERC_PROF
+        pf_tri_t += (uint64_t)timer_ticks() - pf_g0;
+#endif
+    }
+#ifdef HERC_PROF
+    pf_poly_t += (uint64_t)timer_ticks() - pf_t0;
+#endif
 }
 
 #ifdef HERC_NATIVE_OT_CHECK
@@ -1945,14 +2122,14 @@ static uint32_t native_ot_check_slot(int16_t head, uint32_t cur) {
         uint32_t tag = n64_mem_read_u32(q);
         uint32_t len = (tag >> 24) & 0xFFu;
         if (len == 0u) break;
-        if ((s_ot_pool[idx].guest_addr & 0x00FFFFFFu) == (cur & 0x00FFFFFFu)) {
+        if ((s_ot_pool[idx].prim.guest_addr & 0x00FFFFFFu) == (cur & 0x00FFFFFFu)) {
             s_ot_check_total++;
             checked++;
-            if (!native_ot_prim_matches_guest(&s_ot_pool[idx], q)) {
+            if (!native_ot_prim_matches_guest(&s_ot_pool[idx].prim, q)) {
                 s_ot_check_mismatch++;
                 if (s_ot_check_mismatch <= 10) {
                     HERR("[NATIVE_OT_CHECK] divergencia em q=0x%08lX (code nat=%02X gst=%02X)\n",
-                         (unsigned long)q, s_ot_pool[idx].code, n64_mem_read_u8(q + 7));
+                         (unsigned long)q, s_ot_pool[idx].prim.code, n64_mem_read_u8(q + 7));
                 }
             }
             idx = s_ot_next[idx];
@@ -1966,7 +2143,7 @@ static uint32_t native_ot_check_slot(int16_t head, uint32_t cur) {
         checked++;
         if (s_ot_check_mismatch <= 10) {
             HERR("[NATIVE_OT_CHECK] pacote ausente no slot q=0x%08lX\n",
-                 (unsigned long)s_ot_pool[idx].guest_addr);
+                 (unsigned long)s_ot_pool[idx].prim.guest_addr);
         }
         idx = s_ot_next[idx];
     }
@@ -1980,6 +2157,7 @@ void herc_DrawOTag(CPUState* cpu) {
     uint32_t drawn = 0;
     uint32_t native_drawn = 0;
     bool has_native = (s_ot_count > 0);
+    NativeDrawCtx draw_ctx = {0};
 #ifdef HERC_PROF
     uint64_t pf_d0 = (uint64_t)timer_ticks();
 #endif
@@ -1995,8 +2173,9 @@ void herc_DrawOTag(CPUState* cpu) {
 #ifdef HERC_NATIVE_OT_CHECK
                 native_drawn += native_ot_check_slot(head, next);
 #else
+                native_draw_ctx_refresh(&draw_ctx);
                 for (int16_t idx = head; idx >= 0; idx = s_ot_next[idx]) {
-                    draw_native_prim(&s_ot_pool[idx]);
+                    draw_native_prim(&s_ot_pool[idx], &draw_ctx);
                     native_drawn++;
                 }
 #endif

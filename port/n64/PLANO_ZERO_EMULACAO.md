@@ -201,3 +201,14 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
     - `$(BUILD_DIR)/psyq/libgpu.o` depende agora de `include/herc_native_mesh.h`.
 
 - F5a validada 24/11: malhas 800459D4 (FT4/GT4) do engine1 gravam registros numa OT nativa por slot (sem pacote PS1 nem ligacao na OT do guest); DrawOTag desenha os registros do slot ao visitar o no. Perfil: 436 poligonos/quadro pela OT nativa, 248 pelo caminho antigo (sprites, HUD, outras malhas); desenho 45 -> 38 ms/quadro. Capturas dos quadros 2500 e 3500 identicas bit a bit as da F3b. 313 s sem trap. Bss +140 KB (pool/hash), heap na fase 0,98 MB. Diagnostico antigo do quadro 541 agora so com -DHERC_DIAG; perfil ganhou histograma de primitivas, tamanhos e partes do desenho.
+
+### F5b – Caminho enxuto para registros nativos (pré-cálculo em push)
+- **Análise de `80046C54`**:
+  - Conferido [build/ref/engine1_80046C54.c](build/ref/engine1_80046C54.c): a função `80046C54` apenas projeta vértices e calcula cores no scratchpad (`0x1F800040+`), não grava pacotes nem escreve na OT; as faces sombreadas (`POLY_GT4`) já são emitidas na própria `800459D4` (`0x80045E74`), coberta na F5a.
+- **Implementação**:
+  - `src/psyq/libgpu.c`:
+    - `s_ot_pool` passa a armazenar `NativeOtEntry` com pré-cálculo único em `herc_native_ot_push`: `tformat`, origem de bloco `bu`/`bv`, flag `single_block`, `shaded`, `passes`, `abr`, `blend0`, coordenadas inteiras `px`/`py` (`*4` com `push_ofx`/`push_ofy` vigentes no push), `ps`/`pt` (`*32` relativos a `bu`/`bv`) e `rgba` empacotado.
+    - Em `herc_DrawOTag`, `NativeDrawCtx` acompanha mudanças de `DRAWENV` por `s_drawenv_gen` (atualizado em `ResetGraph`, `SetDefDrawEnv`, `PutDrawEnv` e `0xE2..0xE5`), recalculando `ofx`/`ofy` e limites de recorte `*4`.
+    - `draw_native_prim` testa recorte em `px`/`py` (ajustando por `(ctx->ofx - push_ofx)*4`, `(ctx->ofy - push_ofy)*4` caso o offset tenha mudado após o push) e, para `single_block`, chama diretamente `tex_cache_get`, `pal_cache_get`, `herc_tex_pass` e `herc_emit_tex_tri_i` sem passar por `draw_textured_poly`. Polígonos que cruzam mais de um bloco (`!single_block`) caem em `draw_textured_poly`.
+
+- F5b validada 24/11: registros nativos pre-calculados no push (bloco, coordenadas inteiras, cores, passes), desenho direto sem draw_textured_poly; 80046C54 nao precisou (so projeta e sombreia no scratchpad; os GT4 saem pela 800459D4). Desenho 38 -> 36 ms/quadro. Capturas 2500/3500: 0 pixels diferentes fora do medidor de FPS (tools: comparador cmp_png no scratchpad). Quadro na fase ~88-93 ms: desenho 36, logica ~52 (agora a maior parte). Restante do desenho: troca de estado ~9 ms (~389 cargas de TMEM/quadro por causa da VRAM em blocos), emissao ~8, cache ~2, caminho do guest (sprites/HUD/outras malhas, ~250 prims/quadro).
