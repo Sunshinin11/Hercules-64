@@ -41,11 +41,16 @@ CFLAGS  := $(N64_CFLAGS)
 
 # Funcoes geradas: cpu declarado restrict (nada mais aponta para o CPUState dentro da funcao), assim o compilador pode
 # manter os registros do guest em registradores do host entre as escritas na RAM do guest.
+$(BUILD_DIR)/gen/overlays_engine1.o: tools/engine1-native.awk include/herc_native_mesh.h
+
 $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 	@mkdir -p $(dir $@)
 	@echo "    [CC] $<"
 	@sed -E 's/^(void [A-Za-z0-9_]+\(CPUState\*) cpu\)$$/\1 restrict cpu)/' $< > $(BUILD_DIR)/gen/$*.r.c
-	@if [ "$*" = "overlays_engine1" ]; then sed -i -E -e 's/(\{ 0x80046318u, )ov_[0-9A-F_]+_func_80046318/\1herc_native_80046318/' -e '0,/#include "n64_rt.h"/s//#include "n64_rt.h"\nextern void herc_native_80046318(CPUState*);/' $(BUILD_DIR)/gen/$*.r.c; fi
+	@if [ "$*" = "overlays_engine1" ]; then \
+	    awk -f tools/engine1-native.awk $(BUILD_DIR)/gen/$*.r.c > $(BUILD_DIR)/gen/$*.native.c && \
+	    mv $(BUILD_DIR)/gen/$*.native.c $(BUILD_DIR)/gen/$*.r.c; \
+	fi
 	$(N64_CC) $(N64_CFLAGS) -c $(BUILD_DIR)/gen/$*.r.c -o $@
 
 # Compila a projecao nativa com os mesmos flags usados na medicao.
