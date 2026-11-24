@@ -1,11 +1,5 @@
-#include "n64_rt.h"
+#include "herc_native_mesh.h"
 #include "n64_gte.h"
-
-typedef struct {
-    float basis[3][3];
-    float translation[3];
-    float center_x, center_y, focal;
-} ObjectCamera;
 
 static inline int floor_int(float value) {
     int result;
@@ -15,7 +9,7 @@ static inline int floor_int(float value) {
     return result;
 }
 
-static uint32_t object_screen_point(const ObjectCamera *camera, int x, int y, int z) {
+uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, int z) {
     const float *horizontal = camera->basis[0];
     const float *vertical = camera->basis[1];
     const float *depth = camera->basis[2];
@@ -30,7 +24,7 @@ static uint32_t object_screen_point(const ObjectCamera *camera, int x, int y, in
     return ((uint32_t)(uint16_t)sy << 16) | (uint16_t)sx;
 }
 
-static inline void load_object_camera(ObjectCamera *camera) {
+void herc_load_object_camera(ObjectCamera *camera) {
     for (unsigned i = 0; i < 3; ++i) {
         camera->translation[i] = (float)g_gte.TR[i];
         for (unsigned j = 0; j < 3; ++j)
@@ -46,7 +40,7 @@ static inline void load_object_camera(ObjectCamera *camera) {
  * while projecting this mesh on the VR4300. */
 void herc_native_80046318(CPUState *cpu) {
     ObjectCamera camera;
-    load_object_camera(&camera);
+    herc_load_object_camera(&camera);
 
     uint32_t source = cpu->gpr[4];
     uint32_t count = cpu->gpr[6];
@@ -62,7 +56,7 @@ void herc_native_80046318(CPUState *cpu) {
         z = (int8_t)(packed >> 24);
         if (!mirror)
             x = 64 - x;
-        uint32_t xy = object_screen_point(&camera, x, y, z);
+        uint32_t xy = herc_project_object_vertex(&camera, x, y, z);
         packed = n64_mem_read_u32(source);
         source += 4;
         g_n64_scratchpad[(point & 0x3FCu) / 4] = xy;
@@ -84,7 +78,7 @@ void herc_native_80046318(CPUState *cpu) {
  * Keep the upper halfword in the scene builder's scratch slot. */
 void herc_native_800463F8(CPUState *cpu) {
     ObjectCamera camera;
-    load_object_camera(&camera);
+    herc_load_object_camera(&camera);
 
     uint32_t source = cpu->gpr[4];
     uint32_t count = cpu->gpr[6];
@@ -103,7 +97,7 @@ void herc_native_800463F8(CPUState *cpu) {
         int16_t translated_x = (int16_t)(offset_x + (mirror ? x : -x));
         int16_t translated_y = (int16_t)(offset_y + (int16_t)(packed >> 8));
         z = offset_z + (int8_t)(packed >> 24);
-        uint32_t xy = object_screen_point(&camera, translated_x, translated_y, (int16_t)z);
+        uint32_t xy = herc_project_object_vertex(&camera, translated_x, translated_y, (int16_t)z);
         packed = n64_mem_read_u32(source);
         source += 4;
         g_n64_scratchpad[(point & 0x3FCu) / 4] = xy;

@@ -3,6 +3,15 @@
 
 #include "n64_rt.h"
 
+typedef struct {
+    float basis[3][3];
+    float translation[3];
+    float center_x, center_y, focal;
+} ObjectCamera;
+
+void herc_load_object_camera(ObjectCamera *camera);
+uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, int z);
+
 /* Signed double area in screen coordinates. Use modulo 2^32 for the
  * legacy caller's 32-bit result, including out-of-range vertex inputs. */
 static inline uint32_t herc_screen_face_area(uint32_t a, uint32_t b, uint32_t c) {
