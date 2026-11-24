@@ -23,12 +23,17 @@ BEGIN {
     print
     print "#include \"herc_native_mesh.h\""
     print "extern void herc_native_80046318(CPUState*);"
+    print "extern void herc_native_800463F8(CPUState*);"
     includes++
     next
 }
 /\{ 0x80046318u, ov_[0-9A-F_]+_func_80046318/ {
     sub(/ov_[0-9A-F_]+_func_80046318/, "herc_native_80046318")
-    projections++
+    mesh_projection++
+}
+/\{ 0x800463F8u, ov_[0-9A-F_]+_func_800463F8/ {
+    sub(/ov_[0-9A-F_]+_func_800463F8/, "herc_native_800463F8")
+    offset_projection++
 }
 /^void ov_[0-9A-F_]+_func_800459D4\([^;]*$/ {
     mesh = 1
@@ -63,7 +68,7 @@ END {
             bad = 1
         }
     }
-    if (includes != 1 || projections != 1) {
+    if (includes != 1 || mesh_projection != 1 || offset_projection != 1) {
         print "engine1-native: unexpected projection dispatch" > "/dev/stderr"
         bad = 1
     }
