@@ -7,6 +7,13 @@
 #include "n64_rt.h"
 #include "herc_psyq.h"
 #include "herc_native_mesh.h"
+#ifdef HERC_PRODUCERS
+#include <stdlib.h>
+#include <dlfcn.h>
+#ifndef HERC_PROD_FRAME
+#define HERC_PROD_FRAME 2500u
+#endif
+#endif
 
 #define FB_WIDTH   320
 #define FB_HEIGHT  256
@@ -2151,7 +2158,222 @@ static uint32_t native_ot_check_slot(int16_t head, uint32_t cur) {
 }
 #endif
 
+#ifdef HERC_PRODUCERS
+#define PROD_MAX_FUNCS 96
+#define PROD_MAX_CODES 6
+#define PROD_MAX_PKTS  4096
+
+int g_prod_armed = 0;
+
+typedef struct {
+    uint32_t addr;
+    uint16_t len;
+    uint8_t  code;
+} ProdPkt;
+
+typedef struct {
+    const void *saddr;
+    char        sname[64];
+    char        fname[64];
+    const void *fbase;
+    const void *first_pc;
+    uint32_t    writes;
+    uint8_t     codes[PROD_MAX_CODES];
+    uint32_t    code_counts[PROD_MAX_CODES];
+    uint8_t     n_codes;
+} ProdFuncEntry;
+
+static uint8_t *g_prod_watch = NULL;
+static ProdPkt *s_prod_pkts = NULL;
+static int s_prod_pkt_n = 0;
+static ProdFuncEntry *s_prod_funcs = NULL;
+static int s_prod_func_n = 0;
+static uint32_t s_prod_guest_code_counts[256];
+static uint32_t s_prod_capture_frame = 0;
+static bool s_prod_done = false;
+
+static void prod_copy_str(char *dst, size_t dst_sz, const char *src) {
+    if (!src || !src[0]) src = "?";
+    size_t i = 0;
+    while (i + 1 < dst_sz && src[i] != '\0') {
+        dst[i] = src[i];
+        i++;
+    }
+    dst[i] = '\0';
+}
+
+static void prod_free(void) {
+    free(g_prod_watch);
+    free(s_prod_pkts);
+    free(s_prod_funcs);
+    g_prod_watch = NULL;
+    s_prod_pkts = NULL;
+    s_prod_funcs = NULL;
+    s_prod_pkt_n = 0;
+    s_prod_func_n = 0;
+    memset(s_prod_guest_code_counts, 0, sizeof(s_prod_guest_code_counts));
+    s_prod_capture_frame = 0;
+}
+
+static bool prod_alloc(void) {
+    size_t watch_sz = 0x200000u / 32u;
+    size_t pkts_sz = (size_t)PROD_MAX_PKTS * sizeof(ProdPkt);
+    size_t funcs_sz = (size_t)PROD_MAX_FUNCS * sizeof(ProdFuncEntry);
+    g_prod_watch = (uint8_t *)malloc(watch_sz);
+    s_prod_pkts = (ProdPkt *)malloc(pkts_sz);
+    s_prod_funcs = (ProdFuncEntry *)malloc(funcs_sz);
+    if (!g_prod_watch || !s_prod_pkts || !s_prod_funcs) {
+        debugf("[PROD] sem memoria\n");
+        prod_free();
+        return false;
+    }
+    memset(g_prod_watch, 0, watch_sz);
+    memset(s_prod_pkts, 0, pkts_sz);
+    memset(s_prod_funcs, 0, funcs_sz);
+    s_prod_pkt_n = 0;
+    s_prod_func_n = 0;
+    memset(s_prod_guest_code_counts, 0, sizeof(s_prod_guest_code_counts));
+    s_prod_capture_frame = 0;
+    return true;
+}
+
+static void prod_register_packet(uint32_t p_addr, uint32_t len, uint8_t code) {
+    s_prod_guest_code_counts[code]++;
+    for (uint32_t k = 1; k <= len; k++) {
+        uint32_t w = ((p_addr + k * 4u) & 0x1FFFFCu) >> 2;
+        g_prod_watch[w >> 3] |= (uint8_t)(1u << (w & 7u));
+    }
+    if (s_prod_pkt_n < PROD_MAX_PKTS) {
+        s_prod_pkts[s_prod_pkt_n].addr = p_addr & 0x1FFFFCu;
+        s_prod_pkts[s_prod_pkt_n].len = (uint16_t)len;
+        s_prod_pkts[s_prod_pkt_n].code = code;
+        s_prod_pkt_n++;
+    }
+}
+
+void herc_prod_check(uint32_t p) {
+    if (!g_prod_watch || !s_prod_pkts || !s_prod_funcs) return;
+    uint32_t w = (p & 0x1FFFFCu) >> 2;
+    if ((g_prod_watch[w >> 3] & (1u << (w & 7u))) == 0u) return;
+
+    const void *pc = __builtin_return_address(0);
+    Dl_info info = {0};
+    int ok = dladdr(pc, &info);
+    const void *key = ok ? info.dli_saddr : NULL;
+
+    uint32_t pw = p & 0x1FFFFCu;
+    uint8_t pkt_code = 0;
+    bool has_code = false;
+    for (int i = 0; i < s_prod_pkt_n; i++) {
+        uint32_t base = s_prod_pkts[i].addr;
+        uint32_t end = base + (uint32_t)s_prod_pkts[i].len * 4u;
+        if (pw >= base + 4u && pw <= end) {
+            pkt_code = s_prod_pkts[i].code;
+            has_code = true;
+            break;
+        }
+    }
+
+    int idx = -1;
+    for (int i = 0; i < s_prod_func_n; i++) {
+        if (s_prod_funcs[i].saddr == key) {
+            idx = i;
+            break;
+        }
+    }
+    if (idx < 0) {
+        if (s_prod_func_n >= PROD_MAX_FUNCS) return;
+        idx = s_prod_func_n++;
+        ProdFuncEntry *e = &s_prod_funcs[idx];
+        memset(e, 0, sizeof(*e));
+        e->saddr = key;
+        prod_copy_str(e->sname, sizeof(e->sname), ok ? info.dli_sname : NULL);
+        prod_copy_str(e->fname, sizeof(e->fname), ok ? info.dli_fname : NULL);
+        e->fbase = ok ? info.dli_fbase : NULL;
+        e->first_pc = pc;
+    }
+
+    ProdFuncEntry *e = &s_prod_funcs[idx];
+    e->writes++;
+    if (has_code) {
+        for (int c = 0; c < e->n_codes; c++) {
+            if (e->codes[c] == pkt_code) {
+                e->code_counts[c]++;
+                return;
+            }
+        }
+        if (e->n_codes < PROD_MAX_CODES) {
+            e->codes[e->n_codes] = pkt_code;
+            e->code_counts[e->n_codes] = 1;
+            e->n_codes++;
+        }
+    }
+}
+
+static void prod_dump_report(void) {
+    debugf("[PROD] quadro=%lu pacotes guest por codigo:", (unsigned long)s_prod_capture_frame);
+    for (int c = 0; c < 256; c++) {
+        if (s_prod_guest_code_counts[c] > 0) {
+            debugf(" %02X:%lu", c, (unsigned long)s_prod_guest_code_counts[c]);
+        }
+    }
+    debugf("\n");
+
+    for (int i = 0; i < s_prod_func_n - 1; i++) {
+        int best = i;
+        for (int j = i + 1; j < s_prod_func_n; j++) {
+            if (s_prod_funcs[j].writes > s_prod_funcs[best].writes) {
+                best = j;
+            }
+        }
+        if (best != i) {
+            ProdFuncEntry tmp = s_prod_funcs[i];
+            s_prod_funcs[i] = s_prod_funcs[best];
+            s_prod_funcs[best] = tmp;
+        }
+    }
+
+    for (int i = 0; i < s_prod_func_n; i++) {
+        const ProdFuncEntry *e = &s_prod_funcs[i];
+        uintptr_t raw_pc = (uintptr_t)e->first_pc;
+        uintptr_t base = (uintptr_t)e->fbase;
+        uintptr_t off = (base && raw_pc >= base) ? (raw_pc - base) : 0;
+        debugf("[PROD] fn=%s arq=%s pc=%08lX off=%08lX escritas=%lu codigos=",
+               e->sname, e->fname, (unsigned long)raw_pc, (unsigned long)off,
+               (unsigned long)e->writes);
+        if (e->n_codes == 0) {
+            debugf("-");
+        } else {
+            for (int c = 0; c < e->n_codes; c++) {
+                debugf("%s%02X:%lu", c ? "," : "", e->codes[c], (unsigned long)e->code_counts[c]);
+            }
+        }
+        debugf("\n");
+    }
+}
+#endif
+
 void herc_DrawOTag(CPUState* cpu) {
+#ifdef HERC_PRODUCERS
+    if (g_prod_armed) {
+        /* buffer duplo: os enderecos vigiados so sao reescritos 2 quadros depois */
+        static int s_prod_wait = 0;
+        if (++s_prod_wait >= 4) {
+            g_prod_armed = 0;
+            prod_dump_report();
+            prod_free();
+            s_prod_done = true;
+        }
+    }
+    bool prod_capture = false;
+    if (!s_prod_done && s_frame_counter == (uint32_t)(HERC_PROD_FRAME)) {
+        if (prod_alloc()) {
+            prod_capture = true;
+        } else {
+            s_prod_done = true;
+        }
+    }
+#endif
     uint32_t p = cpu->gpr[4];
     uint32_t count = 0;
     uint32_t drawn = 0;
@@ -2184,6 +2406,11 @@ void herc_DrawOTag(CPUState* cpu) {
 
         if (len > 0) {
             uint8_t code = n64_mem_read_u8(p_addr + 7);
+#ifdef HERC_PRODUCERS
+            if (prod_capture) {
+                prod_register_packet(p_addr, len, code);
+            }
+#endif
             draw_primitive(p_addr, code, len);
             drawn++;
         }
@@ -2194,6 +2421,12 @@ void herc_DrawOTag(CPUState* cpu) {
     if (native_drawn > 0) {
         native_ot_reset();
     }
+#ifdef HERC_PRODUCERS
+    if (prod_capture) {
+        s_prod_capture_frame = s_frame_counter;
+        g_prod_armed = 1;
+    }
+#endif
 #ifdef HERC_PROF
     pf_draw_t += (uint64_t)timer_ticks() - pf_d0;
     pf_ot_native += native_drawn;

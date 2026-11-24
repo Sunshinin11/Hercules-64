@@ -95,6 +95,11 @@ void n64_mmio_trap(uint32_t addr, int is_write, uint32_t val);
 /* Trap on bad/unmapped execution PC (logs and halts) */
 void n64_trap_bad_pc(uint32_t pc);
 
+#ifdef HERC_PRODUCERS
+extern int g_prod_armed;
+void herc_prod_check(uint32_t p) __attribute__((noinline));
+#endif
+
 /* --- Word-native memory accessors ---
  * Physical address p = addr & 0x1FFFFFFF:
  * - Scratchpad: bit 28 set -> g_n64_scratchpad[(p & 0x3FF) ...]
@@ -134,6 +139,9 @@ static inline __attribute__((always_inline)) void n64_mem_write_u8(uint32_t addr
         ((uint8_t*)g_n64_scratchpad)[(p & 0x3FFu) ^ 3u] = val;
         return;
     }
+#ifdef HERC_PRODUCERS_HOOK_ALL
+    if (__builtin_expect(g_prod_armed, 0)) herc_prod_check(p);
+#endif
     ((uint8_t*)g_n64_ram)[(p & 0x1FFFFFu) ^ 3u] = val;
 }
 
@@ -143,6 +151,9 @@ static inline __attribute__((always_inline)) void n64_mem_write_u16(uint32_t add
         *(uint16_t*)((uint8_t*)g_n64_scratchpad + ((p & 0x3FFu) ^ 2u)) = val;
         return;
     }
+#ifdef HERC_PRODUCERS_HOOK_ALL
+    if (__builtin_expect(g_prod_armed, 0)) herc_prod_check(p);
+#endif
     *(uint16_t*)((uint8_t*)g_n64_ram + ((p & 0x1FFFFFu) ^ 2u)) = val;
 }
 
@@ -152,6 +163,9 @@ static inline __attribute__((always_inline)) void n64_mem_write_u32(uint32_t add
         *(uint32_t*)((uint8_t*)g_n64_scratchpad + (p & 0x3FCu)) = val;
         return;
     }
+#ifdef HERC_PRODUCERS_HOOK
+    if (__builtin_expect(g_prod_armed, 0)) herc_prod_check(p);
+#endif
     *(uint32_t*)((uint8_t*)g_n64_ram + (p & 0x1FFFFCu)) = val;
 }
 

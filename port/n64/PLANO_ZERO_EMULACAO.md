@@ -216,7 +216,10 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Medicao 24/11 apos F5b (perfil com HERC_PROF_GTE, fase do engine1): GTE emulada restante ~70 rtps + 14 rtpt por quadro (~1,1 ms); o grosso da GTE do engine1 ja e nativo. Quadro ~92 ms: atualizacao do jogo 800386E8 ~33 ms, desenho ~35 ms (dentro de 80038774), 8003E480 ~6,6 ms. VRAM estatica durante a fase (0 invalidacoes): o custo de textura por quadro e a troca de TMEM (~389 cargas/quadro), nao a VRAM em si.
 
 ## 7. Proximos passos (estado em 24/11 ~16h)
-1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes). Falta identificar as funcoes produtoras (o AddPrim e inline; so 3 funcoes do engine1 chamam herc_AddPrim).
+1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
+   **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**
+   escritas de 32 bits em pacotes por funcao do engine1: 8003D35C=314 (2C e SPRT 64), 8003EDD0=290 (so 2E), 8003EA8C=245 (2C/2E), 8004459C=70 (2E), 80044228=64 (2C/2E), 8003F1AC=30, 80049FB0=26 (SPRT), mais uma funcao do exe base (pc 800206CC, 15 escritas).
+   Os codigos nao vem de constantes no codigo (os moldes sao copiados dos dados do modelo), por isso so um gancho em tempo de execucao acha os produtores. O gancho nos acessores infla cada DSO (~7%), entao fica atras de -DHERC_PRODUCERS_HOOK (so escritas u32; _HOOK_ALL inclui u8/u16 e estoura o heap). O relatorio sai 4 quadros apos o quadro 2500 (buffer duplo).
 2. F6: texturas. Opcao recomendada: modelo do Driver 2 (VRAM em RDRAM como atlas convertido na carga + microcodigo RSP que carrega janela/paleta na TMEM), ou conversao offline por manifesto de LoadImage. Libera ~1,3 MB e corta as ~389 cargas de TMEM por quadro feitas pela CPU.
 3. F4: GTE do engine3 e do titulo (31 + 19 funcoes) no mesmo padrao do engine1 (patch por PC + projecao float).
 4. F8 (fidelidade): audio esta mudo (libspu/libsnd stub) e filmes/XA pulados; pela ordem de prioridades do projeto isso e regressao de conteudo.
