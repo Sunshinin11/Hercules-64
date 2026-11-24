@@ -11,6 +11,7 @@ typedef struct {
 
 void herc_load_object_camera(ObjectCamera *camera);
 uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, int z);
+void herc_project_object_origin(CPUState *cpu, bool rebase);
 
 /* Signed double area in screen coordinates. Use modulo 2^32 for the
  * legacy caller's 32-bit result, including out-of-range vertex inputs. */

@@ -36,6 +36,29 @@ BEGIN {
     patch["80046E14"] = ""
     patch["80046E20"] = "    n64_mem_write_u32(cpu->gpr[9], herc_project_object_vertex(&camera, (int16_t)(cpu->gpr[13] + 64 - cpu->gpr[3]), (int16_t)(cpu->gpr[8] + cpu->gpr[14]), (int16_t)cpu->gpr[2]));"
     patch["80046EC4"] = ""
+
+    # Object culling consumes camera-space coordinates as well as screen XY.
+    patch["80046184"] = ""
+    patch["80046188"] = ""
+    patch["80046194"] = "    herc_project_object_origin(cpu, true);"
+    patch["80046198"] = ""
+    patch["8004619C"] = ""
+    patch["800461A0"] = ""
+    patch["800461A4"] = ""
+    patch["800461A8"] = ""
+    patch["800461AC"] = ""
+    patch["800461B0"] = ""
+    patch["800461EC"] = ""
+    patch["800461F0"] = ""
+    patch["800461F4"] = ""
+
+    patch["80046244"] = ""
+    patch["80046248"] = ""
+    patch["80046254"] = "    herc_project_object_origin(cpu, false);"
+    patch["80046258"] = ""
+    patch["800462A4"] = ""
+    patch["800462A8"] = ""
+    patch["800462AC"] = ""
 }
 !includes && /^#include "n64_rt.h"[[:space:]]*$/ {
     print
@@ -76,7 +99,10 @@ shaded_mesh && /^\{/ {
     shaded_declarations++
     next
 }
-(mesh || shaded_mesh) && match($0, /\/\* 0x8004[56][0-9A-F]+: 0x/) {
+/^void ov_[0-9A-F_]+_func_80045FA4\([^;]*$/ {
+    object_culling = 1
+}
+(mesh || shaded_mesh || object_culling) && match($0, /\/\* 0x8004[56][0-9A-F]+: 0x/) {
     pc = substr($0, RSTART + 5, 8)
     if (pc in patch && /n64_gte_|n64_mem_write_u16/) {
         if (patch[pc] != "")
@@ -88,6 +114,7 @@ shaded_mesh && /^\{/ {
 /^\}/ {
     mesh = 0
     shaded_mesh = 0
+    object_culling = 0
 }
 { print }
 END {

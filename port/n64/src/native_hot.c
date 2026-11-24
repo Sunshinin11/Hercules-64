@@ -9,6 +9,15 @@ static inline int floor_int(float value) {
     return result;
 }
 
+static uint32_t project_view_point(const ObjectCamera *camera, float view_x, float view_y, float view_z) {
+    float scale = view_z > camera->focal * 0.5f ? camera->focal / view_z : 2.0f;
+    float screen_x = camera->center_x + view_x * scale;
+    float screen_y = camera->center_y + view_y * scale;
+    int sx = screen_x < -1024 ? -1024 : screen_x > 1023 ? 1023 : floor_int(screen_x);
+    int sy = screen_y < -1024 ? -1024 : screen_y > 1023 ? 1023 : floor_int(screen_y);
+    return ((uint32_t)(uint16_t)sy << 16) | (uint16_t)sx;
+}
+
 uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, int z) {
     const float *horizontal = camera->basis[0];
     const float *vertical = camera->basis[1];
@@ -16,12 +25,7 @@ uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, in
     float view_x = floor_int(horizontal[0] * x + horizontal[1] * y + horizontal[2] * z) + camera->translation[0];
     float view_y = floor_int(vertical[0] * x + vertical[1] * y + vertical[2] * z) + camera->translation[1];
     float view_z = floor_int(depth[0] * x + depth[1] * y + depth[2] * z) + camera->translation[2];
-    float scale = view_z > camera->focal * 0.5f ? camera->focal / view_z : 2.0f;
-    float screen_x = camera->center_x + view_x * scale;
-    float screen_y = camera->center_y + view_y * scale;
-    int sx = screen_x < -1024 ? -1024 : screen_x > 1023 ? 1023 : floor_int(screen_x);
-    int sy = screen_y < -1024 ? -1024 : screen_y > 1023 ? 1023 : floor_int(screen_y);
-    return ((uint32_t)(uint16_t)sy << 16) | (uint16_t)sx;
+    return project_view_point(camera, view_x, view_y, view_z);
 }
 
 void herc_load_object_camera(ObjectCamera *camera) {
@@ -115,4 +119,48 @@ void herc_native_800463F8(CPUState *cpu) {
     cpu->gpr[9] = offset_z;
     cpu->gpr[10] = offset_y;
     cpu->pc = cpu->gpr[31];
+}
+
+static int16_t clamp_view_component(int32_t value) {
+    if (value < INT16_MIN)
+        return INT16_MIN;
+    if (value > INT16_MAX)
+        return INT16_MAX;
+    return (int16_t)value;
+}
+
+/* Object visibility also passes the view-space origin to the mesh builder.
+ * Calculate it at full fixed-point precision before narrowing the result. */
+void herc_project_object_origin(CPUState *cpu, bool rebase) {
+    uint32_t xy = n64_mem_read_u32(cpu->gpr[18]);
+    int x = (int16_t)xy;
+    int y = (int16_t)(xy >> 16);
+    int z = (int16_t)n64_mem_read_u16(cpu->gpr[18] + 4);
+    int32_t view[3];
+    for (unsigned i = 0; i < 3; ++i) {
+        const int16_t *row = g_gte.RT[i];
+        int64_t dot = (int64_t)row[0] * x + (int64_t)row[1] * y + (int64_t)row[2] * z;
+        view[i] = (int32_t)((dot >> 12) + g_gte.TR[i]);
+    }
+
+    int16_t view_x = clamp_view_component(view[0]);
+    int16_t view_y = clamp_view_component(view[1]);
+    int16_t view_z = clamp_view_component(view[2]);
+    ObjectCamera camera = {
+        .center_x = g_gte.OFX * (1.f / 65536.f),
+        .center_y = g_gte.OFY * (1.f / 65536.f),
+        .focal = g_gte.H,
+    };
+    float projection_z = view[2] > UINT16_MAX ? UINT16_MAX : view[2];
+    uint32_t screen = project_view_point(&camera, view_x, view_y, projection_z);
+    n64_mem_write_u32(cpu->gpr[18], screen);
+
+    if (rebase) {
+        /* The following legacy consumers still get their translation here. */
+        for (unsigned i = 0; i < 3; ++i)
+            g_gte.TR[i] = view[i];
+    }
+    cpu->gpr[12] = (int32_t)view_x;
+    cpu->gpr[13] = (int32_t)view_y;
+    cpu->gpr[14] = (int32_t)view_z;
 }
