@@ -601,7 +601,6 @@ static uint64_t s_tex_use_seq = 0;
 static uint64_t s_tex_synced_seq = 0;
 
 static void tex_cache_invalidate_rect(int16_t rx, int16_t ry, int16_t rw, int16_t rh) {
-    herc_atlas_invalidate(rx, ry, rw, rh);
 #ifdef HERC_PROF
     pf_inv_calls++; if (pf_inv_log < 6) { pf_inv_r[pf_inv_log][0]=rx; pf_inv_r[pf_inv_log][1]=ry; pf_inv_r[pf_inv_log][2]=rw; pf_inv_r[pf_inv_log][3]=rh; pf_inv_log++; }
 #endif
@@ -694,6 +693,7 @@ static PalEntry* pal_cache_get(uint16_t clut, int format) {
     p->y = (int16_t)y;
     s_pal_map[map_idx] = (int16_t)best;
     const int n = format == 0 ? 16 : 256;
+    herc_atlas_prepare_shadow(s_vram, x, y, n, 1, false);
     const uint16_t *row = &s_vram[y * 1024];
     for (int i = 0; i < n; i++) {
         uint16_t c15 = row[(x + i) & 1023];
@@ -769,6 +769,7 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
 
     if (format == 0) {
         /* CI4: cada palavra tem 4 texels (o primeiro no nibble baixo); o N64 quer o texel da esquerda no nibble alto */
+        herc_atlas_prepare_shadow(s_vram, page_x + (bu >> 2), page_y + bv, 16, gh, false);
         const int w0 = page_x + (bu >> 2);
         for (int row = 0; row < gh; row++) {
             const uint16_t *sv = &s_vram[(page_y + bv + row) * 1024 + w0];
@@ -781,6 +782,7 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
         e->surf = surface_make(e->data, FMT_CI4, 64, gh, stride);
     } else if (format == 1) {
         /* CI8: cada palavra tem 2 texels (o primeiro no byte baixo); o N64 quer o da esquerda no byte alto */
+        herc_atlas_prepare_shadow(s_vram, page_x + (bu >> 1), page_y + bv, 32, gh, false);
         const int w0 = page_x + (bu >> 1);
         for (int row = 0; row < gh; row++) {
             const uint16_t *sv = &s_vram[(page_y + bv + row) * 1024 + w0];
@@ -795,6 +797,7 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
         /* 15-bit direct RGB -> RGBA16 */
         const int w0 = page_x + bu;
         if (!herc_atlas_read_rgba16(w0, page_y + bv, e->data)) {
+            herc_atlas_prepare_shadow(s_vram, w0, page_y + bv, 64, gh, false);
             for (int row = 0; row < gh; row++) {
                 const uint16_t *sv = &s_vram[(page_y + bv + row) * 1024 + w0];
                 uint16_t *dst = (uint16_t*)&e->data[row * stride];
@@ -1491,6 +1494,7 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
                 rdpq_fill_rectangle(x0, y0, x0 + w, y0 + h);
             }
         } else {
+#ifdef HERC_DEBUG_LOG
             static int s_sprt_diag_count = 0;
             if (s_sprt_diag_count < 25) {
                 s_sprt_diag_count++;
@@ -1498,6 +1502,8 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
                 int page_y = ((s_cur_drawenv.tpage >> 4) & 1) * 256;
                 int clut_x = (clut & 0x3F) * 16;
                 int clut_y = (clut >> 6) & 0x1FF;
+                herc_atlas_prepare_shadow(s_vram, clut_x, clut_y, 4, 1, false);
+                herc_atlas_prepare_shadow(s_vram, page_x + (u0 >> 2), page_y + v0, 2, 1, false);
                 uint16_t c0 = s_vram[clut_y * 1024 + (clut_x & 1023)];
                 uint16_t c1 = s_vram[clut_y * 1024 + ((clut_x + 1) & 1023)];
                 uint16_t c2 = s_vram[clut_y * 1024 + ((clut_x + 2) & 1023)];
@@ -1510,6 +1516,7 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
                        s_cur_drawenv.tpage, (s_cur_drawenv.tpage >> 7) & 3, page_x, page_y,
                        clut, clut_x, clut_y, c0, c1, c2, c3, t0, t1, r0, g0, b0, code);
             }
+#endif
             draw_sprt(x0, y0, w, h, u0, v0, s_cur_drawenv.tpage, clut, r0, g0, b0, code);
         }
         return;
@@ -1766,6 +1773,7 @@ void herc_LoadImage(CPUState* cpu) {
 #ifdef HERC_TEXTURE_TRACE
         trace_texture_upload("load", p_data, rx, ry, rw, rh, -1);
 #endif
+        herc_atlas_prepare_shadow(s_vram, rx, ry, rw, rh, true);
         for (int y = 0; y < rh; y++) {
             int vy = (ry + y) & 511;
             for (int x = 0; x < rw; x++) {
@@ -1795,6 +1803,7 @@ void herc_StoreImage(CPUState* cpu) {
         ++s_texture_trace_epoch;
         debugf("[TEXTRACE] %lu store %08lx %d %d %d %d\n", (unsigned long)s_frame_counter, (unsigned long)p_data, rx, ry, rw, rh);
 #endif
+        herc_atlas_prepare_shadow(s_vram, rx, ry, rw, rh, false);
         for (int y = 0; y < rh; y++) {
             int vy = (ry + y) & 511;
             for (int x = 0; x < rw; x++) {
@@ -1813,6 +1822,8 @@ static void move_image(int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t d
     ++s_texture_trace_epoch;
     debugf("[TEXTRACE] %lu move %d %d %d %d %d %d\n", (unsigned long)s_frame_counter, rx, ry, rw, rh, dst_x, dst_y);
 #endif
+    herc_atlas_prepare_shadow(s_vram, rx, ry, rw, rh, false);
+    herc_atlas_prepare_shadow(s_vram, dst_x, dst_y, rw, rh, true);
     bool reverse = dst_y > ry || (dst_y == ry && dst_x > rx);
     int step = reverse ? -1 : 1;
     int first_row = reverse ? rh - 1 : 0;
@@ -1848,6 +1859,7 @@ static void do_clear_image(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t r
                (unsigned long)s_frame_counter, x, y, w, h, c15);
     }
 #endif
+    herc_atlas_prepare_shadow(s_vram, x, y, w, h, true);
     for (int j = 0; j < h; j++) {
         int vy = (y + j) & 511;
         for (int i = 0; i < w; i++) {
@@ -2734,6 +2746,7 @@ void herc_LoadClut(CPUState* cpu) {
 #ifdef HERC_TEXTURE_TRACE
         trace_texture_upload("clut", clut_ptr, x, y, 16, 1, -1);
 #endif
+        herc_atlas_prepare_shadow(s_vram, x, y, 16, 1, true);
         for (int i = 0; i < 16; i++) {
             uint16_t col = n64_mem_read_u16(clut_ptr + i * 2);
             s_vram[(y & 511) * 1024 + ((x + i) & 1023)] = col;
@@ -2767,24 +2780,26 @@ void herc_LoadTPage(CPUState* cpu) {
 #ifdef HERC_TEXTURE_TRACE
         trace_texture_upload("tpage", pix, x, y, rect_w, h, mode);
 #endif
-        int non_zero_texels = 0;
-        uint16_t sample[4] = {0};
-        for (int row = 0; row < h; row++) {
-            int vy = (y + row) & 511;
-            for (int col = 0; col < rect_w; col++) {
-                int vx = (x + col) & 1023;
-                uint16_t val = n64_mem_read_u16(pix + (row * rect_w + col) * 2);
-                s_vram[vy * 1024 + vx] = val;
-                if (val != 0) {
-                    if (non_zero_texels < 4) sample[non_zero_texels] = val;
-                    non_zero_texels++;
+        herc_atlas_prepare_shadow(s_vram, x, y, rect_w, h, true);
+        tex_cache_invalidate_rect(x, y, rect_w, h);
+        if (mode != 2 || !herc_atlas_bind_rgba16(pix, x, y, rect_w, h)) {
+            int non_zero_texels = 0;
+            uint16_t sample[4] = {0};
+            for (int row = 0; row < h; row++) {
+                int vy = (y + row) & 511;
+                for (int col = 0; col < rect_w; col++) {
+                    int vx = (x + col) & 1023;
+                    uint16_t val = n64_mem_read_u16(pix + (row * rect_w + col) * 2);
+                    s_vram[vy * 1024 + vx] = val;
+                    if (val != 0) {
+                        if (non_zero_texels < 4) sample[non_zero_texels] = val;
+                        non_zero_texels++;
+                    }
                 }
             }
+            HLOG("[PSYQ] LoadTPage: loaded %d non-zero texels out of %d. Samples: 0x%04X 0x%04X 0x%04X 0x%04X\n",
+                   non_zero_texels, rect_w * h, sample[0], sample[1], sample[2], sample[3]);
         }
-        HLOG("[PSYQ] LoadTPage: loaded %d non-zero texels out of %d. Samples: 0x%04X 0x%04X 0x%04X 0x%04X\n",
-               non_zero_texels, rect_w * h, sample[0], sample[1], sample[2], sample[3]);
-        tex_cache_invalidate_rect(x, y, rect_w, h);
-        if (mode == 2) herc_atlas_bind_rgba16(pix, x, y, rect_w, h);
     }
     cpu->gpr[2] = ((mode & 3) << 7) | ((abr & 3) << 5) | ((y & 256) >> 4) | ((x & 0x3FF) >> 6);
 }

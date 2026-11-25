@@ -242,6 +242,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - O renderizador usa o bloco pré-convertido quando a carga de origem coincide palavra a palavra. Escritas sobrepostas invalidam o vínculo. Carregamentos sem correspondência seguem pelo conversor já existente.
 - Validação no ares: dois uploads RGBA16 de 320×256 vinculados, 160 leituras de blocos do atlas e zero pixels diferentes fora do contador de FPS nos quadros 2500 e 3500. A região de VRAM legada ainda é reservada e continua atendendo os formatos e as operações pendentes.
 
+### F6d – Uploads do atlas sem cópia inicial
+
+- O jogo faz o upload RGBA16 validado por referência ao atlas. A cópia bruta só é reconstruída no primeiro acesso de compatibilidade que precisa dos dados, como uma leitura de região ou uma escrita parcial. Uma substituição integral descarta o vínculo diretamente.
+- No ares, os dois uploads empacotados tiveram 160 leituras de blocos e uma reconstrução da região bruta. Os quadros 2500 e 3500 ficaram iguais fora do contador. O teste dirigido cobriu igualdade exata, leitura bruta, escrita parcial, sobrescrita completa e rejeição de uma origem alterada.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

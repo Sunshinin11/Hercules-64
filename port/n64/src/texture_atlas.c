@@ -9,7 +9,10 @@ typedef struct {
 } AtlasAsset;
 
 static AtlasAsset assets[MAX_ASSETS];
-static const AtlasAsset *active[ACTIVE_ASSETS];
+static struct {
+    const AtlasAsset *asset;
+    bool materialized;
+} active[ACTIVE_ASSETS];
 static int atlas_file = DFS_ENOFILE;
 static unsigned asset_count;
 static bool initialized;
@@ -55,14 +58,34 @@ static bool atlas_open(void) {
     return false;
 }
 
-void herc_atlas_invalidate(int x, int y, int width, int height) {
+/* Raw readers use the original upload only when they touch an atlas region. */
+void herc_atlas_prepare_shadow(uint16_t *shadow, int x, int y, int width, int height, bool write) {
     if (width <= 0 || height <= 0) return;
     bool wraps = x < 0 || y < 0 || width > 1024 - x || height > 512 - y;
     for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
-        const AtlasAsset *asset = active[i];
-        if (asset && (wraps || (x < asset->x + asset->width && x + width > asset->x &&
-                               y < asset->y + asset->height && y + height > asset->y)))
-            active[i] = NULL;
+        const AtlasAsset *asset = active[i].asset;
+        if (!asset) continue;
+        int right = asset->x + asset->width;
+        int bottom = asset->y + asset->height;
+        if (!wraps && (x >= right || x + width <= asset->x || y >= bottom || y + height <= asset->y))
+            continue;
+
+        bool replaced = write && !wraps && x <= asset->x && y <= asset->y &&
+                        x + width >= right && y + height >= bottom;
+        if (!active[i].materialized && !replaced) {
+            int row_bytes = asset->width * 2;
+            for (unsigned row = 0; row < asset->height; ++row) {
+                uint16_t *destination = shadow + (asset->y + row) * 1024 + asset->x;
+                bool loaded = atlas_read(asset->raw_offset + row * row_bytes, destination, row_bytes);
+                assertf(loaded, "texture atlas: failed to recover an active upload");
+                (void)loaded;
+            }
+            active[i].materialized = true;
+#ifdef HERC_TEXTURE_TRACE
+            debugf("[ATLAS] shadow %u %u\n", asset->x, asset->y);
+#endif
+        }
+        if (write) active[i].asset = NULL;
     }
 }
 
@@ -80,29 +103,31 @@ static bool atlas_matches(const AtlasAsset *asset, uint32_t source) {
     return true;
 }
 
-void herc_atlas_bind_rgba16(uint32_t source, int x, int y, int width, int height) {
-    if (!atlas_open()) return;
+bool herc_atlas_bind_rgba16(uint32_t source, int x, int y, int width, int height) {
+    if (!atlas_open()) return false;
     for (unsigned i = 0; i < asset_count; ++i) {
         const AtlasAsset *asset = &assets[i];
         if (asset->x != x || asset->y != y || asset->width != width || asset->height != height ||
             !atlas_matches(asset, source))
             continue;
         for (unsigned slot = 0; slot < ACTIVE_ASSETS; ++slot) {
-            if (!active[slot]) {
-                active[slot] = asset;
+            if (!active[slot].asset) {
+                active[slot].asset = asset;
+                active[slot].materialized = false;
 #ifdef HERC_TEXTURE_TRACE
                 debugf("[ATLAS] bind %u %d %d %d %d\n", i, x, y, width, height);
 #endif
-                return;
+                return true;
             }
         }
-        return;
+        return false;
     }
+    return false;
 }
 
 bool herc_atlas_read_rgba16(int x, int y, void *output) {
     for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
-        const AtlasAsset *asset = active[i];
+        const AtlasAsset *asset = active[i].asset;
         if (asset && x >= asset->x && y >= asset->y &&
             x + 64 <= asset->x + asset->width && y + 16 <= asset->y + asset->height) {
             unsigned tile = ((y - asset->y) / 16) * (asset->width / 64) + (x - asset->x) / 64;
