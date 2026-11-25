@@ -264,6 +264,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Na primeira fase, o pico foi de 351 blocos, com 718.848 bytes de dados. No carregamento do ov1, o heap livre passou de 841.000 para 1.168.128 bytes, diferença de 327.128 bytes. Os quadros 2500 e 3500 ficaram iguais à referência fora do contador.
 - O teste dirigido comparou duas mil operações com o modelo linear, incluindo sobreposição, coordenadas que cruzam as bordas e transferência com a memória do jogo. As operações de compatibilidade ainda precisam ser eliminadas para concluir a migração da VRAM.
 
+### F5c (3) – Produtores FT4 projetados
+
+- `80044228` e `8004459C` emitem FT4 completos na OT nativa. A ordem é preservada no ponto em que a coordenada do quarto vértice está pronta. Entradas de continuação no meio de um pacote mantêm o caminho de compatibilidade.
+- Com as escritas antigas preservadas na ROM de auditoria do ares, a comparação acumulou 92.866 pacotes e zero divergências. Os outros produtores de FT4 e SPRT continuam no roteiro.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

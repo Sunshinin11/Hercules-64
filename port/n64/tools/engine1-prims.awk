@@ -42,32 +42,87 @@ BEGIN {
     patch["8003ED4C"] = "    herc_native_ft4_emit(cpu->gpr[13], cpu->gpr[15], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[17], np_tpage);"
     audit_call["8003ED4C"] = "    herc_emit_audit(cpu->gpr[13], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[17], np_tpage);"
 
-    n_funcs = 2
+    # --- 8004459C: builds FT4 records after projecting four vertices.
+    # The legacy path linked the packet before the fourth XY was written.
+    patch["80044750"] = "    np_uv[0] = (uint16_t)cpu->gpr[2];"
+    patch["8004478C"] = "    np_uv[1] = (uint16_t)cpu->gpr[4];"
+    patch["80044790"] = "    np_uv[2] = (uint16_t)cpu->gpr[6];"
+    patch["80044798"] = "    np_uv[3] = (uint16_t)cpu->gpr[3];"
+    patch["80044850"] = ""
+    patch["80044858"] = "    np_col = cpu->gpr[21];"
+    patch["8004485C"] = "    np_tpage = (uint16_t)cpu->gpr[3];"
+    patch["80044860"] = "    np_xy[0] = n64_gte_read_data(12);"
+    patch["80044864"] = "    np_xy[1] = n64_gte_read_data(13);"
+    patch["80044868"] = "    np_xy[2] = n64_gte_read_data(14);"
+    patch["800448A0"] = ""
+    patch["800448B4"] = ""
+    patch["800448C0"] = ""
+    patch["80044900"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_native_ft4_emit(cpu->gpr[11], cpu->gpr[18], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
+    audit_call["80044900"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_emit_audit(cpu->gpr[11], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
+
+    # --- 80044228: variant of the projected FT4 producer with a different frame layout.
+    patch["800443B8"] = "    np_uv[0] = (uint16_t)cpu->gpr[2];"
+    patch["800443F4"] = "    np_uv[1] = (uint16_t)cpu->gpr[4];"
+    patch["800443F8"] = "    np_uv[2] = (uint16_t)cpu->gpr[6];"
+    patch["80044400"] = "    np_uv[3] = (uint16_t)cpu->gpr[3];"
+    patch["800444AC"] = "    np_col = cpu->gpr[2];"
+    patch["800444B4"] = ""
+    patch["800444B8"] = "    np_tpage = (uint16_t)cpu->gpr[3];"
+    patch["800444BC"] = "    np_xy[0] = n64_gte_read_data(12);"
+    patch["800444C0"] = "    np_xy[1] = n64_gte_read_data(13);"
+    patch["800444C4"] = "    np_xy[2] = n64_gte_read_data(14);"
+    patch["800444FC"] = ""
+    patch["80044510"] = ""
+    patch["80044514"] = ""
+    patch["80044554"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_native_ft4_emit(cpu->gpr[12], cpu->gpr[14], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[19], np_tpage);"
+    audit_call["80044554"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_emit_audit(cpu->gpr[12], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[19], np_tpage);"
+    n_funcs = 4
 }
-/^void ov_[0-9A-F_]+_func_(8003EDD0|8003EA8C)\([^;]*$/ { prims = 1 }
+/^void ov_[0-9A-F_]+_func_(8003EDD0|8003EA8C|8004459C|80044228)\([^;]*$/ { prims = 1; projected = /func_(8004459C|80044228)/ }
 prims && /^\{/ {
     print
-    print "    uint32_t np_xy[4]; uint16_t np_uv[4]; uint32_t np_col; uint16_t np_tpage;"
+    if (projected) print "    uint32_t np_xy[4] = {0}; uint16_t np_uv[4] = {0}; uint32_t np_col = 0; uint16_t np_tpage = 0;"
+    else print "    uint32_t np_xy[4]; uint16_t np_uv[4]; uint32_t np_col; uint16_t np_tpage;"
+    if (projected) print "    bool np_resume = false;"
     declarations++
     next
 }
-prims && match($0, /\/\* 0x8003[0-9A-F]+: 0x/) {
+projected && /case 0x80044(79C|7B8|7CC|8D8|900|404|420|434|52C|554)u: goto/ {
+    sub(/: goto/, ": np_resume = true; goto")
+    resume_entries++
+}
+projected && /^block_80044(6E4|34C):/ {
+    print
+    print "    np_resume = false;"
+    next
+}
+prims && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
     pc = substr($0, RSTART + 5, 8)
     if ((pc in patch) && /n64_mem_write_/) {
         if (audit) {
             # auditoria: mantem a escrita original e so captura os campos; o emissor compara depois
             print
+            if (projected) print "    if (!np_resume) {"
             if (pc in audit_call)
                 print audit_call[pc]
             else if (patch[pc] != "")
                 print patch[pc]
+            if (projected) print "    }"
+        } else if (projected) {
+            print "    if (np_resume) {"
+            print
+            if (patch[pc] != "") {
+                print "    } else {"
+                print patch[pc]
+            }
+            print "    }"
         } else if (patch[pc] != "")
             print patch[pc]
         seen[pc]++
         next
     }
 }
-/^\}/ { prims = 0 }
+/^\}/ { prims = 0; projected = 0 }
 { print }
 END {
     for (pc in patch) {
@@ -76,7 +131,7 @@ END {
             bad = 1
         }
     }
-    if (declarations != n_funcs) {
+    if (declarations != n_funcs || resume_entries != 10) {
         print "engine1-prims: function declaration count " declarations > "/dev/stderr"
         bad = 1
     }
