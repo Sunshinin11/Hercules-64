@@ -12,6 +12,14 @@ typedef struct {
 void herc_load_object_camera(ObjectCamera *camera);
 uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, int z);
 void herc_project_object_origin(CPUState *cpu, bool rebase);
+#ifdef HERC_SCENE_QUADS_AUDIT
+static inline uint32_t herc_project_object_point(const ObjectCamera *camera, uint32_t address) {
+    uint32_t xy = n64_mem_read_u32(address);
+    int16_t z = (int16_t)n64_mem_read_u16(address + 4);
+    return herc_project_object_vertex(camera, (int16_t)xy, (int16_t)(xy >> 16), z);
+}
+void herc_scene_quad_audit(uint32_t projected, uint32_t legacy);
+#endif
 
 /* Signed double area in screen coordinates. Use modulo 2^32 for the
  * legacy caller's 32-bit result, including out-of-range vertex inputs. */

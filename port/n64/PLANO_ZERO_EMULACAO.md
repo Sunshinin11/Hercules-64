@@ -290,6 +290,8 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Os seis pontos que usavam NCLIP nas malhas do título e do engine3 calculam a área diretamente a partir das coordenadas de tela. As outras operações da GTE dessas imagens ainda precisam ser migradas.
 - Cem mil triângulos com coordenadas de 16 bits coincidiram com a fórmula do caminho anterior. As duas imagens compilaram. O ares percorreu o título até o engine1 e a primeira fase. A execução de cenas do engine3 ainda está pendente.
 
+- A auditoria `-DHERC_SCENE_QUADS_AUDIT -DHERC_FPSLOG` calcula a projeção separadamente em dois produtores de quadriláteros por imagem e registra a diferença em pixels. As projeções originais ainda determinam os pacotes. Os objetos do título e engine3 compilaram com a auditoria ativa. O percurso até a primeira fase não exercitou esses produtores.
+
 ### F5c (5) – SPRT do produtor 80049FB0
 
 - O HUD e os sprites desse produtor entram na OT nativa com dimensões, UV e CLUT. O desenho mantém a página de textura ativa no momento em que visita o registro.

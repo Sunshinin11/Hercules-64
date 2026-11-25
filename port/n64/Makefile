@@ -81,7 +81,7 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 $(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk tools/engine1-prims.awk include/herc_native_mesh.h
 
 $(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk include/herc_movies.h
-$(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/scene-faces.awk include/herc_native_mesh.h
+$(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/scene-faces.awk tools/scene-quads.awk include/herc_native_mesh.h
 
 $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	@mkdir -p $(dir $@)
@@ -99,7 +99,9 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	fi
 	@if [ "$*" = "overlays_title" ] || [ "$*" = "overlays_engine3" ]; then \
 	    awk -v overlay=$* -f tools/scene-faces.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.faces.c && \
-	    mv $(BUILD_DIR)/dso/$*.faces.c $(BUILD_DIR)/dso/$*.r.c; \
+	    mv $(BUILD_DIR)/dso/$*.faces.c $(BUILD_DIR)/dso/$*.r.c && \
+	    awk -v overlay=$* -f tools/scene-quads.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.quads.c && \
+	    mv $(BUILD_DIR)/dso/$*.quads.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
 	@awk -f tools/direct_calls.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.direct.c && \
 	    mv $(BUILD_DIR)/dso/$*.direct.c $(BUILD_DIR)/dso/$*.r.c

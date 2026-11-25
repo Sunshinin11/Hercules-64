@@ -164,3 +164,17 @@ void herc_project_object_origin(CPUState *cpu, bool rebase) {
     cpu->gpr[13] = (int32_t)view_y;
     cpu->gpr[14] = (int32_t)view_z;
 }
+
+#ifdef HERC_SCENE_QUADS_AUDIT
+void herc_scene_quad_audit(uint32_t projected, uint32_t legacy) {
+    static unsigned compared, different, largest;
+    int dx = (int16_t)projected - (int16_t)legacy;
+    int dy = (int16_t)(projected >> 16) - (int16_t)(legacy >> 16);
+    unsigned x = dx < 0 ? -dx : dx, y = dy < 0 ? -dy : dy;
+    if (x > largest) largest = x;
+    if (y > largest) largest = y;
+    different += projected != legacy;
+    if ((++compared & 255) == 1)
+        debugf("[SCENE] projected=%u differing=%u max_delta=%u\n", compared, different, largest);
+}
+#endif
