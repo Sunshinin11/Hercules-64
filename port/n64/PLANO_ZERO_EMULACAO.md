@@ -302,6 +302,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Os conversores usam o disco local e escrevem em `filesystem`: `tools/build_movies.py`, `tools/build_sound_banks.py`, `tools/build_music.py` e `tools/build_xa.py`. A mídia gerada fica fora do Git. O build rastreia as opções usadas pelos objetos e as atualizações nos diretórios de mídia.
 - Ainda faltam comparar as envoltórias e os pontos de loop com o original, conferir retomada de música após pausa e exercitar todas as chamadas de efeitos e falas no jogo.
 
+### F5c (6) – Faixas do cenário
+
+- O produtor 8003D35C escolhe entre SPRT e FT4 a partir dos atributos das faixas. O caminho nativo mantém a ordem nas duas listas de desenho, as coordenadas e o avanço do buffer necessários ao código restante.
+- No ares, as primeiras 46.932 faixas FT4 e 24.136 SPRT dos dois produtores tiveram zero divergências contra os campos originais.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

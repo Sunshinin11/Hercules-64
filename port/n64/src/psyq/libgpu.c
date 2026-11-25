@@ -2528,6 +2528,9 @@ static AuditRec s_audit[1024];
 static int s_audit_n = 0;
 static uint32_t s_audit_sprt_bad;
 static AuditRec s_audit_sprt;
+static AuditRec s_audit_strip;
+static unsigned s_audit_strip_kind;
+static uint32_t s_audit_strip_ft4, s_audit_strip_bad;
 static uint32_t s_audit_total = 0, s_audit_bad = 0;
 static uint32_t s_audit_by_producer[6];
 
@@ -2552,6 +2555,25 @@ void herc_sprt_audit_compare(void) {
                    (unsigned long)r->xy[1], (unsigned long)size, (unsigned long)r->xy[2]);
     }
     s_audit_by_producer[5]++;
+}
+
+void herc_strip_audit_compare(void) {
+    unsigned kind = s_audit_strip_kind;
+    s_audit_strip_kind = 0;
+    if (kind == 1) {
+        herc_sprt_audit_compare();
+    } else if (kind == 2) {
+        const AuditRec *r = &s_audit_strip;
+        bool bad = n64_mem_read_u32(r->pkt + 4) != r->col ||
+                   n64_mem_read_u16(r->pkt + 14) != r->clut ||
+                   n64_mem_read_u16(r->pkt + 22) != r->tpage;
+        for (int vertex = 0; vertex < 4; vertex++) {
+            bad |= n64_mem_read_u32(r->pkt + 8 + 8 * vertex) != r->xy[vertex] ||
+                   n64_mem_read_u16(r->pkt + 12 + 8 * vertex) != r->uv[vertex];
+        }
+        s_audit_strip_ft4++;
+        s_audit_strip_bad += bad;
+    }
 }
 
 static void audit_check(void) {
@@ -2582,6 +2604,8 @@ static void audit_check(void) {
              (unsigned long)s_audit_bad, (unsigned long)s_audit_by_producer[4]);
         HERR("[AUDIT] screen sprites=%lu divergentes=%lu\n", (unsigned long)s_audit_by_producer[5],
              (unsigned long)s_audit_sprt_bad);
+        HERR("[AUDIT] strip FT4=%lu divergentes=%lu\n",
+             (unsigned long)s_audit_strip_ft4, (unsigned long)s_audit_strip_bad);
     }
 }
 #endif
@@ -2605,6 +2629,60 @@ bool herc_native_sprt_push(uint32_t packet, uint32_t slot, uint32_t color,
 #endif
     };
     return herc_native_ot_push(slot, &sprite);
+#endif
+}
+
+/* A run of background tiles uses an axis-aligned sprite unless its flags
+ * require stretching or a shorter UV range. Both share the same OT order. */
+unsigned herc_native_strip_push(uint32_t packet, uint32_t slot, uint32_t color, uint16_t tile,
+                                uint16_t clut, uint16_t page, int x, int y, unsigned width) {
+    unsigned u = tile & 0xF8u, v = (tile >> 8) & 0xF8u;
+    unsigned flags = tile & 3u;
+    uint32_t top_left = (uint16_t)x | ((uint32_t)(uint16_t)y << 16);
+#ifdef HERC_EMIT_AUDIT
+    s_audit_strip_kind = 0;
+#endif
+    if (!flags) {
+#ifdef HERC_EMIT_AUDIT
+        s_audit_strip_kind = 1;
+#endif
+        bool pushed = herc_native_sprt_push(packet, slot, (color & 0xFFFFFFu) | 0x64000000u,
+                                            top_left, u | (v << 8) | ((uint32_t)clut << 16),
+                                            width | (16u << 16));
+        return pushed ? 20 : 0;
+    }
+    if ((color >> 24 & 0xFCu) != 0x2Cu) return 0;
+    uint16_t right = (uint16_t)(x + width);
+    uint32_t top = (uint32_t)(uint16_t)y << 16;
+    uint32_t bottom = (uint32_t)(uint16_t)(y + 16) << 16;
+    unsigned u_right = (u + (width >> (flags & 1u)) - 1) & 0xFFu;
+    unsigned v_bottom = (v + 15 - ((flags & 2u) << 2)) & 0xFFu;
+    uint32_t xy[] = { top_left, top | right, bottom | (uint16_t)x, bottom | right };
+    uint16_t uv[] = { u | (v << 8), u_right | (v << 8), u | (v_bottom << 8), u_right | (v_bottom << 8) };
+#ifdef HERC_EMIT_AUDIT
+    s_audit_strip_kind = 2;
+    s_audit_strip = (AuditRec){ .pkt = packet, .col = color,
+        .xy = { xy[0], xy[1], xy[2], xy[3] }, .uv = { uv[0], uv[1], uv[2], uv[3] },
+        .clut = clut, .tpage = page };
+    return 0;
+#else
+    HercNativePrim quad = {
+        .n_verts = 4,
+        .code = color >> 24,
+        .colors = {{color, color >> 8, color >> 16}},
+        .tpage = page,
+        .clut = clut,
+#ifdef HERC_NATIVE_OT_CHECK
+        .guest_addr = packet,
+#endif
+    };
+    for (int vertex = 0; vertex < 4; vertex++) {
+        quad.x[vertex] = (int16_t)xy[vertex];
+        quad.y[vertex] = (int16_t)(xy[vertex] >> 16);
+        quad.u[vertex] = uv[vertex];
+        quad.v[vertex] = uv[vertex] >> 8;
+    }
+    return herc_native_ot_push(slot, &quad) ? 40 : 0;
 #endif
 }
 

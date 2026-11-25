@@ -98,6 +98,32 @@ BEGIN {
     prims = 1
     tracks_resume = /func_(8004459C|80044228|8003F1AC)/
 }
+/^void ov_[0-9A-F_]+_func_8003D35C\([^;]*$/ { strip = 1 }
+strip && /^block_8003D4E0:/ {
+    print
+    print "    {"
+    print "        uint32_t tile = cpu->gpr[10];"
+    print "        unsigned side = (tile >> 8) & 1;"
+    print "        unsigned emitted = herc_native_strip_push(cpu->gpr[15],"
+    print "            n64_mem_read_u32(0x80074940u) + 136 + side * 4,"
+    print "            cpu->gpr[30], (uint16_t)tile, n64_mem_read_u16(cpu->gpr[28] + 10444),"
+    print "            n64_mem_read_u16(cpu->gpr[29] + side * 2),"
+    print "            (int16_t)cpu->gpr[14], (int16_t)cpu->gpr[24], cpu->gpr[8]);"
+    print "        if (emitted) {"
+    print "            cpu->gpr[6] += emitted;"
+    print "            cpu->gpr[15] += emitted;"
+    print "            goto block_8003D604;"
+    print "        }"
+    print "    }"
+    strip_hooks++
+    next
+}
+strip && /^block_8003D604:/ {
+    print
+    if (audit) print "    herc_strip_audit_compare();"
+    strip_hooks++
+    next
+}
 /^void ov_[0-9A-F_]+_func_80049FB0\([^;]*$/ { screen_sprite = 1 }
 screen_sprite && /^\{/ {
     print
@@ -172,7 +198,7 @@ prims && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
         next
     }
 }
-/^\}/ { prims = 0; tracks_resume = 0; screen_sprite = 0 }
+/^\}/ { prims = 0; tracks_resume = 0; screen_sprite = 0; strip = 0 }
 { print }
 END {
     for (pc in patch) {
@@ -185,7 +211,7 @@ END {
         print "engine1-prims: function declaration count " declarations > "/dev/stderr"
         bad = 1
     }
-    if (sprite_declarations != 1 || sprite_writes != 14) {
+    if (sprite_declarations != 1 || sprite_writes != 14 || strip_hooks != 2) {
         print "engine1-prims: unexpected screen sprite instructions" > "/dev/stderr"
         bad = 1
     }
