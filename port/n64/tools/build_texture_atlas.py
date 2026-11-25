@@ -124,6 +124,40 @@ def pack_requests(events, requests, directory):
     return pool, index
 
 
+def pack_direct_uploads(events, directory):
+    entries = {}
+    for event in events:
+        if event["operation"] != "tpage" or event["format"] != 2:
+            continue
+        x, y, width, height = (event[k] for k in ("x", "y", "width", "height"))
+        if not (0 <= x < VRAM_WIDTH and 0 <= y < VRAM_HEIGHT and
+                0 < width <= VRAM_WIDTH - x and 0 < height <= VRAM_HEIGHT - y and
+                x % 64 == width % 64 == y % 16 == height % 16 == 0):
+            continue
+        raw = (directory / event["payload"]).read_bytes()
+        key = (x, y, width, height, raw)
+        if key in entries:
+            continue
+        source = Capture()
+        source.apply(event, directory)
+        tiles = bytearray()
+        for row in range(y, y + height, 16):
+            for column in range(x, x + width, 64):
+                page = column // 64 | ((row // 256) << 4)
+                tiles.extend(source.tile(page, 2, 0, row % 256))
+        entries[key] = tiles
+    if not 0 < len(entries) <= 64:
+        raise ValueError("expected 1 to 64 distinct aligned RGBA16 uploads")
+    header = bytearray(struct.pack(">4sI", b"HTA1", len(entries)))
+    blobs = bytearray()
+    data_start = len(header) + len(entries) * 16
+    for (x, y, w, h, raw), tiles in entries.items():
+        offset = data_start + len(blobs)
+        header.extend(struct.pack(">4H2I", x, y, w, h, offset, offset + len(raw)))
+        blobs.extend(raw)
+        blobs.extend(tiles)
+    return header + blobs, len(entries)
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
@@ -131,6 +165,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--after", type=int, help="zero-based event index")
     choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--direct", action="store_true", help="build the runtime RGBA16 atlas")
     choice.add_argument("--pack", action="store_true", help="verify requests and write a deduplicated atlas")
     choice.add_argument("--tile", nargs=4, metavar=("PAGE", "FORMAT", "U", "V"),
                         type=lambda value: int(value, 0))
@@ -142,6 +177,11 @@ def main():
         events = manifest["events"]
         if manifest["version"] != 1:
             raise ValueError("unsupported manifest version")
+        if args.direct:
+            data, count = pack_direct_uploads(events, args.payload_dir)
+            args.output.write_bytes(data)
+            print(f"{count} exact RGBA16 uploads, {len(data)} bytes")
+            return
         if args.pack:
             data, requests = pack_requests(events, manifest.get("requests", []), args.payload_dir)
             args.output.mkdir(parents=True, exist_ok=True)

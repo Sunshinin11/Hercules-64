@@ -6,6 +6,7 @@
 #include <vi.h>
 #include "n64_rt.h"
 #include "herc_psyq.h"
+#include "herc_texture_atlas.h"
 #include "herc_native_mesh.h"
 #ifdef HERC_PRODUCERS
 #include <stdlib.h>
@@ -600,6 +601,7 @@ static uint64_t s_tex_use_seq = 0;
 static uint64_t s_tex_synced_seq = 0;
 
 static void tex_cache_invalidate_rect(int16_t rx, int16_t ry, int16_t rw, int16_t rh) {
+    herc_atlas_invalidate(rx, ry, rw, rh);
 #ifdef HERC_PROF
     pf_inv_calls++; if (pf_inv_log < 6) { pf_inv_r[pf_inv_log][0]=rx; pf_inv_r[pf_inv_log][1]=ry; pf_inv_r[pf_inv_log][2]=rw; pf_inv_r[pf_inv_log][3]=rh; pf_inv_log++; }
 #endif
@@ -792,10 +794,12 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
     } else {
         /* 15-bit direct RGB -> RGBA16 */
         const int w0 = page_x + bu;
-        for (int row = 0; row < gh; row++) {
-            const uint16_t *sv = &s_vram[(page_y + bv + row) * 1024 + w0];
-            uint16_t *dst = (uint16_t*)&e->data[row * stride];
-            for (int col = 0; col < 64; col++) dst[col] = ps1_to_rdp_color(sv[col]);
+        if (!herc_atlas_read_rgba16(w0, page_y + bv, e->data)) {
+            for (int row = 0; row < gh; row++) {
+                const uint16_t *sv = &s_vram[(page_y + bv + row) * 1024 + w0];
+                uint16_t *dst = (uint16_t*)&e->data[row * stride];
+                for (int col = 0; col < 64; col++) dst[col] = ps1_to_rdp_color(sv[col]);
+            }
         }
         e->surf = surface_make(e->data, FMT_RGBA16, 64, gh, stride);
     }
@@ -2780,6 +2784,7 @@ void herc_LoadTPage(CPUState* cpu) {
         HLOG("[PSYQ] LoadTPage: loaded %d non-zero texels out of %d. Samples: 0x%04X 0x%04X 0x%04X 0x%04X\n",
                non_zero_texels, rect_w * h, sample[0], sample[1], sample[2], sample[3]);
         tex_cache_invalidate_rect(x, y, rect_w, h);
+        if (mode == 2) herc_atlas_bind_rgba16(pix, x, y, rect_w, h);
     }
     cpu->gpr[2] = ((mode & 3) << 7) | ((abr & 3) << 5) | ((y & 256) >> 4) | ((x & 0x3FF) >> 6);
 }

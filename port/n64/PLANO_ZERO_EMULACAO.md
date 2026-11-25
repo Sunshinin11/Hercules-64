@@ -236,6 +236,12 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - O log de dados passou a compactar palavras repetidas. Nos primeiros 80 blocos, o volume de dados no log caiu de 441.028 para 169.228 caracteres, com o mesmo atlas byte a byte.
 
+### F6c – Uso do atlas no renderizador
+
+- Gere o arquivo com `python tools/build_texture_atlas.py MANIFESTO PAYLOADS filesystem/texture_atlas.bin --direct`. O empacotador inclui somente uploads RGBA16 alinhados, com dados de origem para associação exata e blocos RDP para leitura direta do DragonFS.
+- O renderizador usa o bloco pré-convertido quando a carga de origem coincide palavra a palavra. Escritas sobrepostas invalidam o vínculo. Carregamentos sem correspondência seguem pelo conversor já existente.
+- Validação no ares: dois uploads RGBA16 de 320×256 vinculados, 160 leituras de blocos do atlas e zero pixels diferentes fora do contador de FPS nos quadros 2500 e 3500. A região de VRAM legada ainda é reservada e continua atendendo os formatos e as operações pendentes.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**
