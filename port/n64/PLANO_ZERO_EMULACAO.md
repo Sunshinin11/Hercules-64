@@ -221,6 +221,13 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Perfil: nativo 436 -> ~464 poligonos/quadro, guest ~250 -> ~225.
 - **Achado (anterior a F5c): a imagem depende do layout de memoria.** Com o awk ligado as capturas da referencia F3b diferem em 1005 pixels no quadro 2500 (regiao x97-159, y37-123: manchas semitransparentes). Um build SEM nenhuma alteracao de codigo, so com 5000 bytes de enchimento no bss, da exatamente os mesmos 1005 (e 1344 no 3500). Ou seja, a referencia so batia por coincidencia de layout. Hipotese, nao verificada: dado que a CPU escreve com cache e o RDP le da RDRAM, falta um `data_cache_hit_writeback` em algum buffer lido pelo RDP, e o resultado depende de quais linhas de cache foram despejadas por acaso. O tempo de quadro tambem varia ~10-20% so por mudanca de layout, entao diferencas pequenas de FPS entre builds nao sao atribuiveis a uma mudanca isolada. Pendente: achar o buffer (candidatos: TLUT/paletas opq/stp, TMEM, vertices) e consertar; depois regravar as capturas de referencia.
 
+### F6a – Captura e conversão offline de texturas
+
+- Compile com `-DHERC_TEXTURE_TRACE=1` para registrar cargas, limpezas, cópias e leituras com retângulos em palavras. As cargas incluem o CRC32 dos dados em ordem big-endian. Some `-DHERC_TEXTURE_PAYLOADS=1` para registrar os dados completos em sessões de extração.
+- `python tools/texture_trace.py LOG MANIFESTO [--payload-dir PASTA]` valida os dados completos por tamanho e CRC. `python tools/build_texture_atlas.py MANIFESTO PASTA SAIDA --after EVENTO --tile PAGINA FORMATO U V` reproduz o estado offline e exporta um bloco RDP de 2 KiB. Use `--palette CLUT FORMATO` para exportar as variantes normal, opaca e semitransparente da paleta.
+- No ares, a ROM de rastreio carregou título, engine1 e ov1. Os quadros 2500 e 3500 coincidiram com a referência fora do contador de FPS. Um bloco RGBA16 dos dados capturados no boot foi convertido e verificado byte a byte (`88fa1213`). A rota também registrou cargas durante o menu de pausa da fase.
+- A captura e o conversor preparam os dados. O jogo ainda usa `s_vram` e os caches atuais. A próxima etapa precisa mapear os blocos consumidos por cena e ligar os dados convertidos ao renderizador.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

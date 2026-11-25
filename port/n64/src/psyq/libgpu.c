@@ -1648,6 +1648,64 @@ void herc_DrawSync(CPUState* cpu) {
     cpu->gpr[2] = 0;
 }
 
+#ifdef HERC_TEXTURE_TRACE
+/* Hash the uploaded words high byte first, independent of host endianness. */
+static uint32_t texture_upload_crc(uint32_t address, int width, int height) {
+    uint32_t crc = UINT32_MAX;
+    for (int row = 0; row < height; ++row) {
+        for (int column = 0; column < width; ++column) {
+            uint16_t word = n64_mem_read_u16(address);
+            address += 2;
+            for (int shift = 8; shift >= 0; shift -= 8) {
+                crc ^= (word >> shift) & 255u;
+                for (int bit = 0; bit < 8; ++bit)
+                    crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+            }
+        }
+    }
+    return ~crc;
+}
+
+#ifdef HERC_TEXTURE_PAYLOADS
+/* Emit complete words in short records, so a damaged log is detectable. */
+static void trace_texture_payload(uint32_t address, int width, int height) {
+    static const char digits[] = "0123456789abcdef";
+    char line[257];
+    char *out = line;
+    unsigned words = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            uint16_t word = n64_mem_read_u16(address);
+            address += 2;
+            *out++ = digits[word >> 12];
+            *out++ = digits[(word >> 8) & 15];
+            *out++ = digits[(word >> 4) & 15];
+            *out++ = digits[word & 15];
+            if (++words == 64) {
+                *out = '\0';
+                debugf("[TEXDATA] %s\n", line);
+                out = line;
+                words = 0;
+            }
+        }
+    }
+    if (words) {
+        *out = '\0';
+        debugf("[TEXDATA] %s\n", line);
+    }
+}
+#endif
+static void trace_texture_upload(const char *operation, uint32_t address,
+                                 int x, int y, int width, int height, int format) {
+    if (width <= 0 || height <= 0) return;
+    debugf("[TEXTRACE] %lu %s %08lx %d %d %d %d %d %08lx\n",
+           (unsigned long)s_frame_counter, operation, (unsigned long)address,
+           x, y, width, height, format, (unsigned long)texture_upload_crc(address, width, height));
+#ifdef HERC_TEXTURE_PAYLOADS
+    trace_texture_payload(address, width, height);
+#endif
+}
+#endif
 void herc_LoadImage(CPUState* cpu) {
     uint32_t rect_ptr = cpu->gpr[4];
     uint32_t p_data = cpu->gpr[5];
@@ -1661,6 +1719,9 @@ void herc_LoadImage(CPUState* cpu) {
         HLOG("[PSYQ] LoadImage(RECT=[x=%d, y=%d, w=%d, h=%d], size=%ld bytes)\n",
                rx, ry, rw, rh, (long)(rw * rh * 2));
 
+#ifdef HERC_TEXTURE_TRACE
+        trace_texture_upload("load", p_data, rx, ry, rw, rh, -1);
+#endif
         for (int y = 0; y < rh; y++) {
             int vy = (ry + y) & 511;
             for (int x = 0; x < rw; x++) {
@@ -1686,6 +1747,9 @@ void herc_StoreImage(CPUState* cpu) {
 
         HLOG("[PSYQ] StoreImage(RECT=[x=%d, y=%d, w=%d, h=%d])\n", rx, ry, rw, rh);
 
+#ifdef HERC_TEXTURE_TRACE
+        debugf("[TEXTRACE] %lu store %08lx %d %d %d %d\n", (unsigned long)s_frame_counter, (unsigned long)p_data, rx, ry, rw, rh);
+#endif
         for (int y = 0; y < rh; y++) {
             int vy = (ry + y) & 511;
             for (int x = 0; x < rw; x++) {
@@ -1700,6 +1764,9 @@ void herc_StoreImage(CPUState* cpu) {
 
 static void move_image(int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t dst_x, int16_t dst_y) {
     HLOG("[PSYQ] MoveImage(from=[%d,%d,%d,%d] to=[%d,%d])\n", rx, ry, rw, rh, dst_x, dst_y);
+#ifdef HERC_TEXTURE_TRACE
+    debugf("[TEXTRACE] %lu move %d %d %d %d %d %d\n", (unsigned long)s_frame_counter, rx, ry, rw, rh, dst_x, dst_y);
+#endif
     bool reverse = dst_y > ry || (dst_y == ry && dst_x > rx);
     int step = reverse ? -1 : 1;
     int first_row = reverse ? rh - 1 : 0;
@@ -1728,6 +1795,9 @@ void herc_MoveImage(CPUState* cpu) {
 
 static void do_clear_image(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t r, uint8_t g, uint8_t b) {
     uint16_t c15 = ((b >> 3) << 10) | ((g >> 3) << 5) | (r >> 3);
+#ifdef HERC_TEXTURE_TRACE
+    if (w > 0 && h > 0) debugf("[TEXTRACE] %lu clear %d %d %d %d %04x\n", (unsigned long)s_frame_counter, x, y, w, h, c15);
+#endif
     for (int j = 0; j < h; j++) {
         int vy = (y + j) & 511;
         for (int i = 0; i < w; i++) {
@@ -2611,6 +2681,9 @@ void herc_LoadClut(CPUState* cpu) {
     int x = (int)cpu->gpr[5];
     int y = (int)cpu->gpr[6];
     if (clut_ptr) {
+#ifdef HERC_TEXTURE_TRACE
+        trace_texture_upload("clut", clut_ptr, x, y, 16, 1, -1);
+#endif
         for (int i = 0; i < 16; i++) {
             uint16_t col = n64_mem_read_u16(clut_ptr + i * 2);
             s_vram[(y & 511) * 1024 + ((x + i) & 1023)] = col;
@@ -2641,6 +2714,9 @@ void herc_LoadTPage(CPUState* cpu) {
     else if (mode == 1) rect_w = (w + 1) / 2;
 
     if (pix && rect_w > 0 && h > 0) {
+#ifdef HERC_TEXTURE_TRACE
+        trace_texture_upload("tpage", pix, x, y, rect_w, h, mode);
+#endif
         int non_zero_texels = 0;
         uint16_t sample[4] = {0};
         for (int row = 0; row < h; row++) {
