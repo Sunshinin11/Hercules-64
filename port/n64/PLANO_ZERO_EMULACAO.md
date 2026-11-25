@@ -285,6 +285,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Uma busca de textura ou paleta pode drenar o RDP depois de buscar outra entrada e antes de enfileirar sua leitura. Marcamos o uso ao enfileirar a leitura de cada entrada, impedindo que a memória seja reciclada antes de o DMA terminar.
 - Até o quadro 1280, o ares encontrou oito uploads de paleta após a espera que já havia expirado as marcas anteriores. A execução chegou à primeira fase. A equivalência das silhuetas em movimento continua em validação.
 
+### F4 – Testes de orientação no título e no engine3
+
+- Os seis pontos que usavam NCLIP nas malhas do título e do engine3 calculam a área diretamente a partir das coordenadas de tela. As outras operações da GTE dessas imagens ainda precisam ser migradas.
+- Cem mil triângulos com coordenadas de 16 bits coincidiram com a fórmula do caminho anterior. As duas imagens compilaram. O ares percorreu o título até o engine1 e a primeira fase. A execução de cenas do engine3 ainda está pendente.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**
