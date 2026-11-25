@@ -306,6 +306,8 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - O roteiro reproduziu a falha na primeira fala de jogo. As faixas comprimidas exigiam registrar o decodificador Opus e configurar o canal do mixer para a frequência do WAV64, 48 kHz nesse caso. Com ambos os ajustes o ares iniciou a faixa XA do LBA 150152 e passou do quadro 4200, depois do ponto que gerava a exceção. A ROM sem instrumentação tem 66.060.288 bytes.
 
+- O carregador do jogo cria a tabela de efeitos usando o identificador do programa e o volume do primeiro tom do VAB. As duas consultas retornavam sem preencher a estrutura. Com os atributos retornados, o ares abriu efeitos do título e da primeira fase, incluindo os programas 51 e 52 do banco 3. A cópia dos atributos reduziu o heap disponível em cerca de 70 KB na carga do primeiro overlay.
+
 ### F5c (6) – Faixas do cenário
 
 - O produtor 8003D35C escolhe entre SPRT e FT4 a partir dos atributos das faixas. O caminho nativo mantém a ordem nas duas listas de desenho, as coordenadas e o avanço do buffer necessários ao código restante.

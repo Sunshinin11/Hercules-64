@@ -7,6 +7,7 @@
 void herc_sound_open_bank(unsigned bank, uint32_t header);
 void herc_sound_load_bank(unsigned bank, uint32_t body);
 void herc_sound_close_bank(unsigned bank);
+bool herc_sound_get_attribute(unsigned bank, unsigned program, int tone, uint32_t output);
 int herc_sound_key_on(unsigned bank, unsigned program, unsigned tone, int note,
                       int fine, int left, int right, int requested_voice);
 bool herc_sound_key_off(int voice, unsigned bank, unsigned program, unsigned tone, int note);

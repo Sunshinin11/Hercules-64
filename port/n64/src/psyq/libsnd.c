@@ -74,7 +74,9 @@ void herc_SsUtSetVagAtr(CPUState* cpu) {
 }
 
 void herc_SsUtGetVagAtr(CPUState* cpu) {
-    cpu->gpr[2] = 0;
+    unsigned tone = (uint16_t)cpu->gpr[6];
+    cpu->gpr[2] = herc_sound_get_attribute((uint16_t)cpu->gpr[4], (uint16_t)cpu->gpr[5],
+                                          tone, cpu->gpr[7]) ? 0 : (uint32_t)-1;
 }
 
 /* Callback de tick do som: o jogo roda a logica de musica/efeitos nele. A PsyQ o chama a 60 ticks/s;
@@ -247,8 +249,7 @@ void herc_SsUtReverbOn(CPUState* cpu) {
 }
 
 
-/* [TEMP] Fase A do audio: API de som completa e silenciosa, so para o jogo seguir.
- * O audio real (VAB->VADPCM, sequenciador, mixer) e a fase B. */
+/* Remaining entry points from PsyQ's sequencer and voice API. */
 void herc_SsSeqCalledTbyT(CPUState* cpu)   { cpu->gpr[2] = 0; }
 void herc_SsUtGetDetVVol(CPUState* cpu)    { cpu->gpr[2] = 0; }
 void herc_SsUtSetDetVVol(CPUState* cpu) {
@@ -257,5 +258,8 @@ void herc_SsUtSetDetVVol(CPUState* cpu) {
 }
 void herc_SsUtGetVVol(CPUState* cpu)       { cpu->gpr[2] = 0; }
 void herc_SsUtSetVVol(CPUState* cpu)       { cpu->gpr[2] = 0; }
-void herc_SsUtGetProgAtr(CPUState* cpu)    { HLOG("[TEMP] audio mudo: SsUtGetProgAtr\n"); cpu->gpr[2] = (uint32_t)-1; }
+void herc_SsUtGetProgAtr(CPUState* cpu) {
+    cpu->gpr[2] = herc_sound_get_attribute((uint16_t)cpu->gpr[4], (uint16_t)cpu->gpr[5],
+                                          -1, cpu->gpr[6]) ? 0 : (uint32_t)-1;
+}
 void herc_SsUtGetVBaddrInSB(CPUState* cpu) { HLOG("[TEMP] audio mudo: SsUtGetVBaddrInSB\n"); cpu->gpr[2] = 0; }

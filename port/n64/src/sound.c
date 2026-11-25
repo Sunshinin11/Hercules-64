@@ -1,14 +1,18 @@
 #include "herc_sound.h"
 #include "n64_rt.h"
 #include <math.h>
+#include <stdlib.h>
 
-enum { SOUND_BANKS = 32, SOUND_VOICES = 16 };
+enum { SOUND_BANKS = 32, SOUND_VOICES = 16, BANK_PROGRAMS = 128,
+       PROGRAM_BYTES = 16, PROGRAM_TONES = 16, TONE_BYTES = 32 };
 
 typedef struct {
     uint32_t header_hash;
     uint32_t asset_id;
     uint32_t body_size;
     FILE *tones;
+    uint8_t *attributes;
+    unsigned program_count;
 } SoundBank;
 
 typedef struct {
@@ -230,6 +234,7 @@ void herc_sound_close_bank(unsigned bank) {
         if (voices[voice].open && voices[voice].bank == bank)
             herc_sound_stop_voice(voice);
     if (banks[bank].tones) fclose(banks[bank].tones);
+    free(banks[bank].attributes);
     banks[bank] = (SoundBank){0};
 }
 
@@ -238,11 +243,42 @@ void herc_sound_open_bank(unsigned bank, uint32_t header) {
     herc_sound_close_bank(bank);
     if (n64_mem_read_u32(header) != 0x56414270u) return;
     unsigned programs = n64_mem_read_u16(header + 18);
-    uint32_t header_size = 2080 + programs * 512 + 512;
+    uint32_t attributes_size = BANK_PROGRAMS * PROGRAM_BYTES + programs * PROGRAM_TONES * TONE_BYTES;
+    uint32_t header_size = 32 + attributes_size + 512;
     uint32_t size = n64_mem_read_u32(header + 12);
-    if (programs > 128 || size < header_size || size > 0x80000) return;
+    if (programs > BANK_PROGRAMS || size < header_size || size > 0x80000) return;
+    SoundBank *current = &banks[bank];
+    current->attributes = malloc(attributes_size);
+    if (current->attributes) {
+        for (uint32_t i = 0; i < attributes_size; ++i)
+            current->attributes[i] = n64_mem_read_u8(header + 32 + i);
+        current->program_count = programs;
+    }
     banks[bank].body_size = size - header_size;
     banks[bank].header_hash = hash_guest_bytes(2166136261u, header, header_size);
+}
+
+bool herc_sound_get_attribute(unsigned bank, unsigned program, int tone, uint32_t output) {
+    if (!output) return false;
+    bool tone_requested = tone >= 0;
+    unsigned size = tone_requested ? TONE_BYTES : PROGRAM_BYTES;
+    const uint8_t *record = NULL;
+    if (bank < SOUND_BANKS && program < BANK_PROGRAMS && banks[bank].attributes) {
+        const uint8_t *table = banks[bank].attributes;
+        const uint8_t *attributes = table + program * PROGRAM_BYTES;
+        if (!tone_requested) {
+            record = attributes;
+        } else if (tone < PROGRAM_TONES && tone < attributes[0]) {
+            unsigned index = 0;
+            for (unsigned i = 0; i < program; ++i)
+                index += table[i * PROGRAM_BYTES] != 0;
+            if (index < banks[bank].program_count)
+                record = table + BANK_PROGRAMS * PROGRAM_BYTES + (index * PROGRAM_TONES + tone) * TONE_BYTES;
+        }
+    }
+    for (unsigned i = 0; i < size; ++i)
+        n64_mem_write_u8(output + i, record ? record[i] : 0);
+    return record != NULL;
 }
 
 void herc_sound_load_bank(unsigned bank, uint32_t body) {
