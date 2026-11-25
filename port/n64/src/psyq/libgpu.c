@@ -2121,6 +2121,14 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
     const HercNativePrim *np = &e->prim;
     const int n_verts = np->n_verts;
+    if (n_verts == 0) {
+        s_prim_hist.sprt++;
+        s_prims_since_present = true;
+        draw_sprt(np->x[0] + ctx->ofx, np->y[0] + ctx->ofy, np->x[1], np->y[1],
+                  np->u[0], np->v[0], s_cur_drawenv.tpage, np->clut,
+                  np->colors[0][0], np->colors[0][1], np->colors[0][2], np->code);
+        return;
+    }
     bool is_quad = (n_verts == 4);
     bool is_gouraud = (np->code & 0x10u) != 0u;
     if (is_gouraud) {
@@ -2213,6 +2221,16 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
 static bool native_ot_prim_matches_guest(const HercNativePrim *np, uint32_t q) {
     uint8_t code = n64_mem_read_u8(q + 7);
     if (code != np->code) return false;
+    if (np->n_verts == 0)
+        return n64_mem_read_u8(q + 4) == np->colors[0][0]
+            && n64_mem_read_u8(q + 5) == np->colors[0][1]
+            && n64_mem_read_u8(q + 6) == np->colors[0][2]
+            && n64_mem_read_u16(q + 8) == (uint16_t)np->x[0]
+            && n64_mem_read_u16(q + 10) == (uint16_t)np->y[0]
+            && n64_mem_read_u8(q + 12) == np->u[0] && n64_mem_read_u8(q + 13) == np->v[0]
+            && n64_mem_read_u16(q + 14) == np->clut
+            && n64_mem_read_u16(q + 16) == (uint16_t)np->x[1]
+            && n64_mem_read_u16(q + 18) == (uint16_t)np->y[1];
     bool is_quad = (code & 0x08u) != 0u;
     bool is_gouraud = (code & 0x10u) != 0u;
     int n_verts = is_quad ? 4 : 3;
@@ -2487,14 +2505,32 @@ static void prod_dump_report(void) {
 typedef struct { uint32_t pkt, col, xy[4]; uint16_t uv[4], clut, tpage; unsigned producer; } AuditRec;
 static AuditRec s_audit[1024];
 static int s_audit_n = 0;
+static uint32_t s_audit_sprt_bad;
+static AuditRec s_audit_sprt;
 static uint32_t s_audit_total = 0, s_audit_bad = 0;
-static uint32_t s_audit_by_producer[5];
+static uint32_t s_audit_by_producer[6];
 
 void herc_emit_audit(unsigned producer, uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage) {
     if (s_audit_n >= 1024) return;
     AuditRec *r = &s_audit[s_audit_n++];
     r->producer = producer; r->pkt = pkt; r->col = col; r->clut = clut; r->tpage = tpage;
     for (int i = 0; i < 4; i++) { r->xy[i] = xy[i]; r->uv[i] = uv[i]; }
+}
+
+void herc_sprt_audit_compare(void) {
+    const AuditRec *r = &s_audit_sprt;
+    uint32_t color = n64_mem_read_u32(r->pkt + 4);
+    uint32_t xy = n64_mem_read_u32(r->pkt + 8);
+    uint32_t uv_clut = n64_mem_read_u32(r->pkt + 12);
+    uint32_t size = n64_mem_read_u32(r->pkt + 16);
+    if (color != r->col || xy != r->xy[0] || uv_clut != r->xy[1] || size != r->xy[2]) {
+        if (s_audit_sprt_bad++ < 6)
+            debugf("[AUDIT] sprite %08lx/%08lx %08lx/%08lx %08lx/%08lx %08lx/%08lx\n",
+                   (unsigned long)color, (unsigned long)r->col, (unsigned long)xy,
+                   (unsigned long)r->xy[0], (unsigned long)uv_clut,
+                   (unsigned long)r->xy[1], (unsigned long)size, (unsigned long)r->xy[2]);
+    }
+    s_audit_by_producer[5]++;
 }
 
 static void audit_check(void) {
@@ -2523,9 +2559,33 @@ static void audit_check(void) {
     if (s_audit_total && (++s_audit_calls % 200u) == 0u) {
         HERR("[AUDIT] total=%lu divergentes=%lu scaled=%lu\n", (unsigned long)s_audit_total,
              (unsigned long)s_audit_bad, (unsigned long)s_audit_by_producer[4]);
+        HERR("[AUDIT] screen sprites=%lu divergentes=%lu\n", (unsigned long)s_audit_by_producer[5],
+             (unsigned long)s_audit_sprt_bad);
     }
 }
 #endif
+
+bool herc_native_sprt_push(uint32_t packet, uint32_t slot, uint32_t color,
+                           uint32_t xy, uint32_t uv_clut, uint32_t size) {
+#ifdef HERC_EMIT_AUDIT
+    s_audit_sprt = (AuditRec){ .pkt = packet, .col = color, .xy = { xy, uv_clut, size } };
+    return false;
+#else
+    HercNativePrim sprite = {
+        .code = color >> 24,
+        .colors = {{color, color >> 8, color >> 16}},
+        .x = {(int16_t)xy, (int16_t)size},
+        .y = {(int16_t)(xy >> 16), (int16_t)(size >> 16)},
+        .u = {uv_clut},
+        .v = {uv_clut >> 8},
+        .clut = uv_clut >> 16,
+#ifdef HERC_NATIVE_OT_CHECK
+        .guest_addr = packet,
+#endif
+    };
+    return herc_native_ot_push(slot, &sprite);
+#endif
+}
 
 void herc_DrawOTag(CPUState* cpu) {
 #ifdef HERC_EMIT_AUDIT

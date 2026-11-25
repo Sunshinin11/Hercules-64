@@ -290,6 +290,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Os seis pontos que usavam NCLIP nas malhas do título e do engine3 calculam a área diretamente a partir das coordenadas de tela. As outras operações da GTE dessas imagens ainda precisam ser migradas.
 - Cem mil triângulos com coordenadas de 16 bits coincidiram com a fórmula do caminho anterior. As duas imagens compilaram. O ares percorreu o título até o engine1 e a primeira fase. A execução de cenas do engine3 ainda está pendente.
 
+### F5c (5) – SPRT do produtor 80049FB0
+
+- O HUD e os sprites desse produtor entram na OT nativa com dimensões, UV e CLUT. O desenho mantém a página de textura ativa no momento em que visita o registro.
+- No ares, a auditoria comparou os campos logo após a escrita original. Os primeiros 9.903 SPRT tiveram zero divergências. O fluxo sem auditoria ainda precisa de teste em movimento.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

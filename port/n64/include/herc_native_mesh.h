@@ -49,6 +49,9 @@ typedef struct {
 } HercNativePrim;
 
 bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p);
+bool herc_native_sprt_push(uint32_t packet, uint32_t slot, uint32_t color,
+                           uint32_t xy, uint32_t uv_clut, uint32_t size);
+
 
 static inline void herc_native_mesh_fill_prim_uv_xy(HercNativePrim *prim,
                                                    uint32_t xy0, uint32_t xy1,
@@ -104,6 +107,7 @@ static inline bool herc_native_mesh_ft4(uint32_t xy0, uint32_t xy1, uint32_t xy2
 }
 
 #ifdef HERC_EMIT_AUDIT
+void herc_sprt_audit_compare(void);
 /* auditoria (tools/engine1-prims.awk -v audit=1): as escritas originais ficam; DrawOTag compara a captura com o pacote */
 void herc_emit_audit(unsigned producer, uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage);
 #endif

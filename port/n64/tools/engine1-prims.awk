@@ -98,6 +98,37 @@ BEGIN {
     prims = 1
     tracks_resume = /func_(8004459C|80044228|8003F1AC)/
 }
+/^void ov_[0-9A-F_]+_func_80049FB0\([^;]*$/ { screen_sprite = 1 }
+screen_sprite && /^\{/ {
+    print
+    print "    bool native_sprite = false;"
+    sprite_declarations++
+    next
+}
+screen_sprite && /^block_8004A004:/ {
+    print
+    print "    native_sprite = herc_native_sprt_push(cpu->gpr[16], n64_mem_read_u32(0x80074940u) + 4980,"
+    print "        (n64_mem_read_u32(0x800748F4u) & 0xFFFFFFu) | 0x64000000u,"
+    print "        (uint16_t)cpu->gpr[21] | (cpu->gpr[22] << 16),"
+    print "        (uint8_t)cpu->gpr[17] | ((uint32_t)(uint8_t)cpu->gpr[18] << 8) | (cpu->gpr[2] << 16),"
+    print "        (uint16_t)cpu->gpr[19] | (cpu->gpr[20] << 16));"
+    sprite_writes++
+    next
+}
+screen_sprite && /n64_mem_write_.*0x8004A(004|008|018|024|028|038|03C|040|044|048|064|084):/ {
+    print "    if (!native_sprite)"
+    sprite_writes++
+    if (audit && /0x8004A064:/) {
+        print
+        print "    herc_sprt_audit_compare();"
+        next
+    }
+}
+screen_sprite && /n64_mem_read_u32.*0x8004A01C:/ {
+    print "    if (native_sprite) cpu->gpr[4] = 0x04000000u;"
+    print "    else"
+    sprite_writes++
+}
 prims && /^\{/ {
     print
     if (tracks_resume) print "    uint32_t np_xy[4] = {0}; uint16_t np_uv[4] = {0}; uint32_t np_col = 0; uint16_t np_tpage = 0;"
@@ -141,7 +172,7 @@ prims && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
         next
     }
 }
-/^\}/ { prims = 0; tracks_resume = 0 }
+/^\}/ { prims = 0; tracks_resume = 0; screen_sprite = 0 }
 { print }
 END {
     for (pc in patch) {
@@ -152,6 +183,10 @@ END {
     }
     if (declarations != n_funcs || resume_entries != 13) {
         print "engine1-prims: function declaration count " declarations > "/dev/stderr"
+        bad = 1
+    }
+    if (sprite_declarations != 1 || sprite_writes != 14) {
+        print "engine1-prims: unexpected screen sprite instructions" > "/dev/stderr"
         bad = 1
     }
     if (bad)
