@@ -11,7 +11,7 @@ import zlib
 UPLOADS = {"load", "clut", "tpage"}
 RECT_EVENTS = {"clear", "move", "store"}
 TRACE = re.compile(r"\[TEXTRACE\]\s+(\d+)\s+([a-z]+)\s+([^\r\n]*)")
-PAYLOAD = re.compile(r"\[TEXDATA\]\s+([0-9a-f]+)")
+PAYLOAD = re.compile(r"\[TEXDATA\]\s+([0-9a-f]+)|\[TEXRUN\]\s+(\d+)\s+([0-9a-f]{4})")
 
 
 READY = re.compile(r"\[TEXREADY\]\s+(\d+)\s+(\d+)\s+(tile|palette)\s+([^\r\n]*)")
@@ -52,6 +52,21 @@ def decode_event(frame, name, line):
     return event
 
 
+def decode_payload(records, expected):
+    words = bytearray()
+    for literal, count, color in records:
+        if literal:
+            words.extend(bytes.fromhex(literal))
+        else:
+            repeat = int(count)
+            if repeat <= 0 or repeat * 2 > expected - len(words):
+                raise ValueError("invalid texture payload run")
+            words.extend(bytes.fromhex(color) * repeat)
+        if len(words) > expected:
+            raise ValueError("texture payload exceeds upload size")
+    return words
+
+
 def extract(text, payload_dir=None):
     events = []
     matches = list(TRACE.finditer(text))
@@ -65,8 +80,8 @@ def extract(text, payload_dir=None):
             tail = matches[index + 1].start() if index + 1 < len(matches) else len(text)
             payload = PAYLOAD.findall(text, match.end(), tail)
             if payload:
-                words = bytes.fromhex("".join(payload))
                 expected = 2 * event["width"] * event["height"]
+                words = decode_payload(payload, expected)
                 if len(words) != expected or f"{zlib.crc32(words):08x}" != event["crc32"]:
                     raise ValueError(f"damaged payload at event {index}, frame {event['frame']}")
                 if payload_dir is not None:

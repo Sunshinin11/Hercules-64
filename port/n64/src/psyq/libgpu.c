@@ -185,32 +185,42 @@ static uint32_t texture_upload_crc(uint32_t address, int width, int height) {
 }
 
 #ifdef HERC_TEXTURE_PAYLOADS
-/* Emit complete words in short records, so a damaged log is detectable. */
+static void trace_texture_literals(char *line, unsigned *words) {
+    if (*words) {
+        line[*words * 4] = '\0';
+        debugf("[TEXDATA] %s\n", line);
+        *words = 0;
+    }
+}
+
+/* Compress repeated words before sending them over the emulator's serial log. */
 static void trace_texture_payload(uint32_t address, int width, int height) {
     static const char digits[] = "0123456789abcdef";
     char line[257];
-    char *out = line;
-    unsigned words = 0;
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            uint16_t word = n64_mem_read_u16(address);
-            address += 2;
-            *out++ = digits[word >> 12];
-            *out++ = digits[(word >> 8) & 15];
-            *out++ = digits[(word >> 4) & 15];
-            *out++ = digits[word & 15];
-            if (++words == 64) {
-                *out = '\0';
-                debugf("[TEXDATA] %s\n", line);
-                out = line;
-                words = 0;
+    unsigned used = 0;
+    unsigned remaining = (unsigned)width * (unsigned)height;
+    while (remaining) {
+        uint16_t word = n64_mem_read_u16(address);
+        unsigned run = 1;
+        while (run < remaining && n64_mem_read_u16(address + run * 2) == word)
+            ++run;
+        if (run >= 8) {
+            trace_texture_literals(line, &used);
+            debugf("[TEXRUN] %u %04x\n", run, word);
+        } else {
+            for (unsigned i = 0; i < run; ++i) {
+                char *out = line + used * 4;
+                out[0] = digits[word >> 12];
+                out[1] = digits[(word >> 8) & 15];
+                out[2] = digits[(word >> 4) & 15];
+                out[3] = digits[word & 15];
+                if (++used == 64) trace_texture_literals(line, &used);
             }
         }
+        address += run * 2;
+        remaining -= run;
     }
-    if (words) {
-        *out = '\0';
-        debugf("[TEXDATA] %s\n", line);
-    }
+    trace_texture_literals(line, &used);
 }
 #endif
 static void trace_texture_upload(const char *operation, uint32_t address,

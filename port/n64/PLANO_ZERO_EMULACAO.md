@@ -232,7 +232,9 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - Some `-DHERC_TEXTURE_READS=1` a `-DHERC_TEXTURE_TRACE=1 -DHERC_TEXTURE_PAYLOADS=1`. O log registra os blocos e as paletas decodificados pelo runtime, o índice da última operação de imagem e o CRC dos bytes enviados ao RDP.
 - Extraia o manifesto com `--payload-dir` e execute `python tools/build_texture_atlas.py MANIFESTO PASTA ATLAS --pack`. O empacotador reproduz cargas, cópias e limpezas, verifica cada requisição contra o CRC do runtime e grava `tiles.bin` e `index.json`. Blocos iguais compartilham o mesmo offset.
-- A captura inicial no ares validou 80 requisições reais de blocos e produziu um conjunto de 110.592 bytes. Os testes dirigidos verificaram a deduplicação, as paletas e a rejeição de CRC divergente. Falta capturar todas as cenas e vincular o atlas ao runtime.
+- A captura inicial no ares validou 160 requisições reais de blocos e produziu um conjunto de 122.880 bytes. Os testes dirigidos verificaram a deduplicação, as paletas e a rejeição de CRC divergente. Falta capturar todas as cenas e vincular o atlas ao runtime.
+
+- O log de dados passou a compactar palavras repetidas. Nos primeiros 80 blocos, o volume de dados no log caiu de 441.028 para 169.228 caracteres, com o mesmo atlas byte a byte.
 
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
