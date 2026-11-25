@@ -1,4 +1,4 @@
-﻿/* port/n64/src/psyq/libgpu.c - Native PsyQ LIBGPU implementation for N64 */
+/* port/n64/src/psyq/libgpu.c - Native PsyQ LIBGPU implementation for N64 */
 #include <stdio.h>
 #include <string.h>
 #include <stdbool.h>
@@ -1904,7 +1904,10 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
         return false;
     }
 
-    uint32_t key = ot_slot_addr & 0x001FFFFCu;
+    /* Chave = o que o slot guardava agora (o pacote do guest mais novo ja ligado ou o proximo no da OT):
+     * o registro e mais novo que esse no e mais velho que os ligados depois, entao DrawOTag o desenha
+     * imediatamente antes desse no. Preserva a ordem exata entre pacotes nativos e do guest no mesmo slot. */
+    uint32_t key = n64_mem_read_u32(ot_slot_addr) & 0x001FFFFCu;
     uint32_t h = native_ot_hash(key);
     s_ot_present[h >> 5] |= 1u << (h & 31u);
     while (s_ot_map[h].gen == s_ot_gen && s_ot_map[h].key != key) {
@@ -2353,7 +2356,48 @@ static void prod_dump_report(void) {
 }
 #endif
 
+#ifdef HERC_EMIT_AUDIT
+typedef struct { uint32_t pkt, col, xy[4]; uint16_t uv[4], clut, tpage; } AuditRec;
+static AuditRec s_audit[1024];
+static int s_audit_n = 0;
+static uint32_t s_audit_total = 0, s_audit_bad = 0;
+
+void herc_emit_audit(uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage) {
+    if (s_audit_n >= 1024) return;
+    AuditRec *r = &s_audit[s_audit_n++];
+    r->pkt = pkt; r->col = col; r->clut = clut; r->tpage = tpage;
+    for (int i = 0; i < 4; i++) { r->xy[i] = xy[i]; r->uv[i] = uv[i]; }
+}
+
+static void audit_check(void) {
+    for (int n = 0; n < s_audit_n; n++) {
+        const AuditRec *r = &s_audit[n];
+        uint32_t g_col = n64_mem_read_u32(r->pkt + 4);
+        uint32_t g_xy[4] = { n64_mem_read_u32(r->pkt + 8), n64_mem_read_u32(r->pkt + 16), n64_mem_read_u32(r->pkt + 24), n64_mem_read_u32(r->pkt + 32) };
+        uint16_t g_uv[4] = { n64_mem_read_u16(r->pkt + 12), n64_mem_read_u16(r->pkt + 20), n64_mem_read_u16(r->pkt + 28), n64_mem_read_u16(r->pkt + 36) };
+        uint16_t g_clut = n64_mem_read_u16(r->pkt + 14), g_tp = n64_mem_read_u16(r->pkt + 22);
+        bool bad = (g_col != r->col) || g_clut != r->clut || g_tp != r->tpage;
+        for (int i = 0; i < 4; i++) bad |= (g_xy[i] != r->xy[i]) || (g_uv[i] != r->uv[i]);
+        s_audit_total++;
+        if (bad) {
+            s_audit_bad++;
+            if (s_audit_bad <= 12) {
+                HERR("[AUDIT] pkt=%08lX col %08lX/%08lX clut %04X/%04X tp %04X/%04X xy0 %08lX/%08lX uv0 %04X/%04X\n",
+                       (unsigned long)r->pkt, (unsigned long)r->col, (unsigned long)g_col, r->clut, g_clut, r->tpage, g_tp,
+                       (unsigned long)r->xy[0], (unsigned long)g_xy[0], r->uv[0], g_uv[0]);
+            }
+        }
+    }
+    s_audit_n = 0;
+    static uint32_t s_audit_calls = 0;
+    if (s_audit_total && (++s_audit_calls % 200u) == 0u) HERR("[AUDIT] total=%lu divergentes=%lu\n", (unsigned long)s_audit_total, (unsigned long)s_audit_bad);
+}
+#endif
+
 void herc_DrawOTag(CPUState* cpu) {
+#ifdef HERC_EMIT_AUDIT
+    audit_check();
+#endif
 #ifdef HERC_PRODUCERS
     if (g_prod_armed) {
         /* buffer duplo: os enderecos vigiados so sao reescritos 2 quadros depois */
@@ -2417,6 +2461,17 @@ void herc_DrawOTag(CPUState* cpu) {
 
         p = next;
         count++;
+    }
+    if (has_native) {
+        /* registros cujo predecessor era o terminador da lista (slot mais baixo vazio) */
+        int16_t head = native_ot_take(0x80FFFFFFu);
+        if (head >= 0) {
+            native_draw_ctx_refresh(&draw_ctx);
+            for (int16_t idx = head; idx >= 0; idx = s_ot_next[idx]) {
+                draw_native_prim(&s_ot_pool[idx], &draw_ctx);
+                native_drawn++;
+            }
+        }
     }
     if (native_drawn > 0) {
         native_ot_reset();

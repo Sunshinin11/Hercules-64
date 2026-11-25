@@ -103,6 +103,39 @@ static inline bool herc_native_mesh_ft4(uint32_t xy0, uint32_t xy1, uint32_t xy2
     return herc_native_ot_push(ot_slot, &prim);
 }
 
+#ifdef HERC_EMIT_AUDIT
+/* auditoria (tools/engine1-prims.awk -v audit=1): as escritas originais ficam; DrawOTag compara a captura com o pacote */
+void herc_emit_audit(uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage);
+#endif
+
+/* Emite um POLY_FT4 montado campo a campo pelas funcoes de objeto do engine1 (tools/engine1-prims.awk).
+ * Caminho normal: registro na OT nativa, sem escrever o pacote no guest. Se o pool encher, grava o pacote
+ * exatamente como o codigo original (tag = cabeca antiga + len 9, slot = pacote). */
+static inline void herc_native_ft4_emit(uint32_t pkt, uint32_t slot, uint32_t col,
+                                        const uint32_t xy[4], const uint16_t uv[4],
+                                        uint16_t clut, uint16_t tpage) {
+    HercNativePrim prim;
+    prim.n_verts = 4;
+    prim.code = (uint8_t)(col >> 24);
+    prim.colors[0][0] = (uint8_t)col; prim.colors[0][1] = (uint8_t)(col >> 8); prim.colors[0][2] = (uint8_t)(col >> 16);
+    for (int i = 0; i < 4; i++) {
+        prim.x[i] = (int16_t)xy[i]; prim.y[i] = (int16_t)(xy[i] >> 16);
+        prim.u[i] = (uint8_t)uv[i]; prim.v[i] = (uint8_t)(uv[i] >> 8);
+    }
+    prim.tpage = tpage; prim.clut = clut;
+#ifdef HERC_NATIVE_OT_CHECK
+    prim.guest_addr = pkt;
+#endif
+    if (herc_native_ot_push(slot, &prim)) return;
+    n64_mem_write_u32(pkt, n64_mem_read_u32(slot) + 0x09000000u);
+    n64_mem_write_u32(pkt + 4, col);
+    n64_mem_write_u32(pkt + 8, xy[0]);  n64_mem_write_u16(pkt + 12, uv[0]); n64_mem_write_u16(pkt + 14, clut);
+    n64_mem_write_u32(pkt + 16, xy[1]); n64_mem_write_u16(pkt + 20, uv[1]); n64_mem_write_u16(pkt + 22, tpage);
+    n64_mem_write_u32(pkt + 24, xy[2]); n64_mem_write_u16(pkt + 28, uv[2]);
+    n64_mem_write_u32(pkt + 32, xy[3]); n64_mem_write_u16(pkt + 36, uv[3]);
+    n64_mem_write_u32(slot, pkt & 0x00FFFFFFu);
+}
+
 static inline bool herc_native_mesh_gt4(uint32_t xy0, uint32_t xy1, uint32_t xy2, uint32_t v3_ptr,
                                         uint32_t flags, uint32_t v0_ptr, uint32_t p,
                                         uint32_t v1_ptr, uint32_t v2_ptr, uint32_t face_ptr,
