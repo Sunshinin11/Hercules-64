@@ -5,7 +5,7 @@ enum { MAX_ASSETS = 64, ACTIVE_ASSETS = 4, TILE_BYTES = 2048 };
 
 typedef struct {
     uint16_t x, y, width, height;
-    uint32_t raw_offset, tile_offset;
+    uint32_t raw_offset, tile_offset, format;
 } AtlasAsset;
 
 static AtlasAsset assets[MAX_ASSETS];
@@ -22,6 +22,10 @@ static bool atlas_read(int offset, void *destination, int size) {
            dfs_read(destination, 1, size, atlas_file) == size;
 }
 
+static int align_tile_start(int value, int dimension) {
+    return (value + dimension - 1) & -dimension;
+}
+
 static bool atlas_open(void) {
     if (initialized) return asset_count != 0;
     initialized = true;
@@ -30,30 +34,42 @@ static bool atlas_open(void) {
 
     uint32_t header[2];
     int size = dfs_size(atlas_file);
-    if (size >= (int)sizeof(header) && atlas_read(0, header, sizeof(header)) &&
-        header[0] == 0x48544131u && header[1] > 0 && header[1] <= MAX_ASSETS) {
-        unsigned count = header[1];
-        unsigned start = sizeof(header) + count * sizeof(*assets);
-        if (start <= (unsigned)size && atlas_read(sizeof(header), assets, count * sizeof(*assets))) {
-            for (unsigned i = 0; i < count; ++i) {
-                const AtlasAsset *asset = &assets[i];
-                unsigned end_x = (unsigned)asset->x + asset->width;
-                unsigned end_y = (unsigned)asset->y + asset->height;
-                unsigned bytes = (unsigned)asset->width * asset->height * 2;
-                if (!asset->width || !asset->height || end_x > 1024 || end_y > 512 ||
-                    (asset->x | asset->width) % 64 || (asset->y | asset->height) % 16 ||
-                    asset->raw_offset < start || asset->tile_offset < start ||
-                    asset->raw_offset > (unsigned)size || asset->tile_offset > (unsigned)size ||
-                    bytes > (unsigned)size - asset->raw_offset ||
-                    bytes > (unsigned)size - asset->tile_offset) {
-                    dfs_close(atlas_file);
-                    return false;
-                }
-            }
-            asset_count = count;
-            return true;
-        }
+    if (size < (int)sizeof(header) || !atlas_read(0, header, sizeof(header)))
+        goto invalid;
+    bool v1 = header[0] == 0x48544131u;
+    if ((!v1 && header[0] != 0x48544132u) || !header[1] || header[1] > MAX_ASSETS)
+        goto invalid;
+
+    unsigned count = header[1];
+    unsigned record_size = v1 ? 16 : sizeof(*assets);
+    unsigned start = sizeof(header) + count * record_size;
+    if (start > (unsigned)size) goto invalid;
+    for (unsigned i = 0; i < count; ++i) {
+        AtlasAsset *asset = &assets[i];
+        if (!atlas_read(sizeof(header) + i * record_size, asset, record_size))
+            goto invalid;
+        if (v1) asset->format = 2;
+        if (asset->format > 2) goto invalid;
+
+        unsigned bw = 16u << asset->format;
+        unsigned bh = 64u >> asset->format;
+        unsigned end_x = (unsigned)asset->x + asset->width;
+        unsigned end_y = (unsigned)asset->y + asset->height;
+        unsigned bytes = (unsigned)asset->width * asset->height * 2;
+        int columns = ((int)end_x - align_tile_start(asset->x, bw)) / (int)bw;
+        int rows = ((int)end_y - align_tile_start(asset->y, bh)) / (int)bh;
+        if (!asset->width || !asset->height || end_x > 1024 || end_y > 512 ||
+            columns <= 0 || rows <= 0 ||
+            asset->raw_offset < start || asset->tile_offset < start ||
+            asset->raw_offset > (unsigned)size || asset->tile_offset > (unsigned)size ||
+            bytes > (unsigned)size - asset->raw_offset ||
+            (unsigned)columns * (unsigned)rows * TILE_BYTES > (unsigned)size - asset->tile_offset)
+            goto invalid;
     }
+    asset_count = count;
+    return true;
+
+invalid:
     dfs_close(atlas_file);
     return false;
 }
@@ -103,19 +119,22 @@ static bool atlas_matches(const AtlasAsset *asset, uint32_t source) {
     return true;
 }
 
-bool herc_atlas_bind_rgba16(uint32_t source, int x, int y, int width, int height) {
+bool herc_atlas_bind(uint32_t source, int x, int y, int width, int height, int format) {
     if (!atlas_open()) return false;
     for (unsigned i = 0; i < asset_count; ++i) {
         const AtlasAsset *asset = &assets[i];
+#ifdef HERC_SWAP_RB
+        if (asset->format == 2) continue;
+#endif
         if (asset->x != x || asset->y != y || asset->width != width || asset->height != height ||
-            !atlas_matches(asset, source))
+            (format >= 0 && asset->format != (unsigned)format) || !atlas_matches(asset, source))
             continue;
         for (unsigned slot = 0; slot < ACTIVE_ASSETS; ++slot) {
             if (!active[slot].asset) {
                 active[slot].asset = asset;
                 active[slot].materialized = false;
 #ifdef HERC_TEXTURE_TRACE
-                debugf("[ATLAS] bind %u %d %d %d %d\n", i, x, y, width, height);
+                debugf("[ATLAS] bind %u fmt=%lu %d %d %d %d\n", i, (unsigned long)asset->format, x, y, width, height);
 #endif
                 return true;
             }
@@ -125,15 +144,20 @@ bool herc_atlas_bind_rgba16(uint32_t source, int x, int y, int width, int height
     return false;
 }
 
-bool herc_atlas_read_rgba16(int x, int y, void *output) {
+bool herc_atlas_read_tile(int x, int y, int format, void *output) {
+    int bw = 16 << format, bh = 64 >> format;
     for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
         const AtlasAsset *asset = active[i].asset;
-        if (asset && x >= asset->x && y >= asset->y &&
-            x + 64 <= asset->x + asset->width && y + 16 <= asset->y + asset->height) {
-            unsigned tile = ((y - asset->y) / 16) * (asset->width / 64) + (x - asset->x) / 64;
+        if (!asset || asset->format != (unsigned)format) continue;
+        int left = align_tile_start(asset->x, bw);
+        int top = align_tile_start(asset->y, bh);
+        int right = asset->x + asset->width;
+        int bottom = asset->y + asset->height;
+        if (x >= left && y >= top && x + bw <= right && y + bh <= bottom) {
+            unsigned tile = ((y - top) / bh) * ((right - left) / bw) + (x - left) / bw;
             bool ok = atlas_read(asset->tile_offset + tile * TILE_BYTES, output, TILE_BYTES);
 #ifdef HERC_TEXTURE_TRACE
-            if (ok) debugf("[ATLAS] tile %d %d\n", x, y);
+            if (ok) debugf("[ATLAS] tile %d %d format=%d\n", x, y, format);
 #endif
             return ok;
         }

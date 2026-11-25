@@ -124,39 +124,67 @@ def pack_requests(events, requests, directory):
     return pool, index
 
 
-def pack_direct_uploads(events, directory):
+def pack_direct_uploads(events, requests, directory):
+    used_tiles = set()
+    for request in requests:
+        if request["kind"] == "tile":
+            page, fmt, u, v = request["key"]
+            x = (page & 15) * 64 + (u >> (2 - fmt))
+            y = (page >> 4) * 256 + v
+            used_tiles.add((fmt, x, y))
+
     entries = {}
     for event in events:
-        if event["operation"] != "tpage" or event["format"] != 2:
+        operation = event["operation"]
+        if operation not in {"load", "tpage"}:
             continue
         x, y, width, height = (event[k] for k in ("x", "y", "width", "height"))
         if not (0 <= x < VRAM_WIDTH and 0 <= y < VRAM_HEIGHT and
-                0 < width <= VRAM_WIDTH - x and 0 < height <= VRAM_HEIGHT - y and
-                x % 64 == width % 64 == y % 16 == height % 16 == 0):
+                0 < width <= VRAM_WIDTH - x and 0 < height <= VRAM_HEIGHT - y):
             continue
+        formats = (event["format"],) if operation == "tpage" else (0, 1, 2)
+        best = None
+        for fmt in formats:
+            if fmt not in (0, 1, 2):
+                continue
+            bw, bh = 16 << fmt, TILE_HEIGHT[fmt]
+            columns = range((x + bw - 1) // bw * bw, x + width - bw + 1, bw)
+            rows = range((y + bh - 1) // bh * bh, y + height - bh + 1, bh)
+            if not columns or not rows:
+                continue
+            hits = sum((fmt, column, row) in used_tiles for row in rows for column in columns)
+            if operation == "load" and not hits:
+                continue
+            if best is None or hits > best[0]:
+                best = hits, fmt, rows, columns
+        if best is None:
+            continue
+        _, fmt, rows, columns = best
         raw = (directory / event["payload"]).read_bytes()
-        key = (x, y, width, height, raw)
+        key = (x, y, width, height, fmt, raw)
         if key in entries:
             continue
         source = Capture()
         source.apply(event, directory)
         tiles = bytearray()
-        for row in range(y, y + height, 16):
-            for column in range(x, x + width, 64):
+        for row in rows:
+            for column in columns:
                 page = column // 64 | ((row // 256) << 4)
-                tiles.extend(source.tile(page, 2, 0, row % 256))
+                u = (column % 64) << (2 - fmt)
+                tiles.extend(source.tile(page, fmt, u, row % 256))
         entries[key] = tiles
     if not 0 < len(entries) <= 64:
-        raise ValueError("expected 1 to 64 distinct aligned RGBA16 uploads")
-    header = bytearray(struct.pack(">4sI", b"HTA1", len(entries)))
+        raise ValueError("expected 1 to 64 distinct aligned uploads")
+    header = bytearray(struct.pack(">4sI", b"HTA2", len(entries)))
     blobs = bytearray()
-    data_start = len(header) + len(entries) * 16
-    for (x, y, w, h, raw), tiles in entries.items():
+    data_start = len(header) + len(entries) * 20
+    for (x, y, w, h, fmt, raw), tiles in entries.items():
         offset = data_start + len(blobs)
-        header.extend(struct.pack(">4H2I", x, y, w, h, offset, offset + len(raw)))
+        header.extend(struct.pack(">4H3I", x, y, w, h, offset, offset + len(raw), fmt))
         blobs.extend(raw)
         blobs.extend(tiles)
     return header + blobs, len(entries)
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -165,7 +193,7 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--after", type=int, help="zero-based event index")
     choice = parser.add_mutually_exclusive_group(required=True)
-    choice.add_argument("--direct", action="store_true", help="build the runtime RGBA16 atlas")
+    choice.add_argument("--direct", action="store_true", help="build the runtime atlas")
     choice.add_argument("--pack", action="store_true", help="verify requests and write a deduplicated atlas")
     choice.add_argument("--tile", nargs=4, metavar=("PAGE", "FORMAT", "U", "V"),
                         type=lambda value: int(value, 0))
@@ -178,9 +206,9 @@ def main():
         if manifest["version"] != 1:
             raise ValueError("unsupported manifest version")
         if args.direct:
-            data, count = pack_direct_uploads(events, args.payload_dir)
+            data, count = pack_direct_uploads(events, manifest.get("requests", []), args.payload_dir)
             args.output.write_bytes(data)
-            print(f"{count} exact RGBA16 uploads, {len(data)} bytes")
+            print(f"{count} exact uploads, {len(data)} bytes")
             return
         if args.pack:
             data, requests = pack_requests(events, manifest.get("requests", []), args.payload_dir)
