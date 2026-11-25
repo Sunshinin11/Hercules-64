@@ -53,6 +53,18 @@ SRC_OBJS  := $(patsubst $(SRC_DIR)/%.c,$(BUILD_DIR)/src/%.o,$(SRC_SRCS))
 PSYQ_OBJS := $(patsubst $(PSYQ_DIR)/%.c,$(BUILD_DIR)/psyq/%.o,$(PSYQ_SRCS))
 ALL_OBJS  := $(SRC_OBJS) $(PSYQ_OBJS) $(BASE_GEN_OBJS)
 
+# Rebuild objects when switching between instrumented and release ROMs.
+$(ALL_OBJS) $(DSO_OBJS): $(BUILD_DIR)/herc-build.flags
+$(BUILD_DIR)/herc-build.flags: FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' '$(N64_TRACE_DISPATCH) $(HERC_DEFS)' > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+
+.PHONY: FORCE
+FORCE:
+
+
 CC  := $(N64_CC)
 CXX := $(N64_CXX)
 CFLAGS  := $(N64_CFLAGS)
@@ -68,6 +80,7 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 # Aplica ferramentas awk e sed de projecao nativa (engine1), chamadas diretas e registradores locais (todos).
 $(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk tools/engine1-prims.awk include/herc_native_mesh.h
 
+$(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk include/herc_movies.h
 $(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/scene-faces.awk include/herc_native_mesh.h
 
 $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
@@ -79,6 +92,10 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	    mv $(BUILD_DIR)/dso/$*.native.c $(BUILD_DIR)/dso/$*.r.c && \
 	    awk -v audit=$(if $(findstring HERC_EMIT_AUDIT,$(HERC_DEFS)),1,0) -f tools/engine1-prims.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.prims.c && \
 	    mv $(BUILD_DIR)/dso/$*.prims.c $(BUILD_DIR)/dso/$*.r.c; \
+	fi
+	@if [ "$*" = "overlays_title" ]; then \
+	    awk -f tools/title-movies.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.movies.c && \
+	    mv $(BUILD_DIR)/dso/$*.movies.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
 	@if [ "$*" = "overlays_title" ] || [ "$*" = "overlays_engine3" ]; then \
 	    awk -v overlay=$* -f tools/scene-faces.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.faces.c && \
@@ -113,6 +130,8 @@ $(BUILD_DIR)/src/%.o: $(SRC_DIR)/%.c
 $(BUILD_DIR)/psyq/libgpu.o: include/herc_native_mesh.h include/herc_texture_atlas.h include/herc_texture_store.h
 $(BUILD_DIR)/src/texture_atlas.o: include/herc_texture_atlas.h include/herc_texture_store.h
 $(BUILD_DIR)/src/texture_store.o: include/herc_texture_store.h
+$(BUILD_DIR)/src/movies.o $(BUILD_DIR)/psyq/libgpu.o: include/herc_movies.h
+$(BUILD_DIR)/src/sound.o $(BUILD_DIR)/src/movies.o $(BUILD_DIR)/psyq/libsnd.o $(BUILD_DIR)/psyq/libspu.o $(BUILD_DIR)/psyq/libetc.o $(BUILD_DIR)/psyq/libcd.o: include/herc_sound.h
 
 $(BUILD_DIR)/psyq/%.o: $(PSYQ_DIR)/%.c
 	@mkdir -p $(dir $@)
@@ -135,7 +154,14 @@ $(BUILD_DIR)/hercules_n64.msym: $(BUILD_DIR)/hercules_n64.elf $(BUILD_DIR)/hercu
 	$(N64_DSOMSYM) -e "$(BUILD_DIR)/hercules_n64.externs" "$(BUILD_DIR)/hercules_n64.elf" $@
 
 # DragonFS: empacota os arquivos de filesystem/ incluindo os 14 DSOs
-$(BUILD_DIR)/hercules_n64.dfs: $(DSOS) $(wildcard $(N64_MKDFS_ROOT)/*)
+DFS_MEDIA := $(sort $(wildcard $(N64_MKDFS_ROOT)/* $(N64_MKDFS_ROOT)/*/*))
+$(BUILD_DIR)/herc-assets.list: FORCE
+	@mkdir -p $(dir $@)
+	@printf '%s\n' $(DFS_MEDIA) > $@.tmp
+	@cmp -s $@.tmp $@ || mv $@.tmp $@
+	@rm -f $@.tmp
+
+$(BUILD_DIR)/hercules_n64.dfs: $(DSOS) $(DFS_MEDIA) $(BUILD_DIR)/herc-assets.list
 	@mkdir -p $(dir $@)
 	@echo "    [DFS] $@"
 	$(N64_MKDFS) $@ "$(N64_MKDFS_ROOT)" >/dev/null

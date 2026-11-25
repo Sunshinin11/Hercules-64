@@ -75,6 +75,7 @@ void herc_CdComstr(CPUState* cpu);
 /* Original signature: void CdControl() (internal) */
 /* Library: LIBCD */
 void herc_CdControl(CPUState* cpu);
+void herc_cd_poll(CPUState* cpu);
 
 /* Original signature: void CdControlB() (internal) */
 /* Library: LIBCD */
@@ -952,7 +953,7 @@ void herc_SsUtGetVVol(CPUState* cpu);
 /* Library: LIBSND */
 void herc_SsUtGetVagAtr(CPUState* cpu);
 
-/* Original signature: short SsUtKeyOff(short seq_sep_no, short vab_id, short prog_id, short note) */
+/* Original signature: short SsUtKeyOff(short voice, short vab_id, short prog, short tone, short note) */
 /* Library: LIBSND */
 void herc_SsUtKeyOff(CPUState* cpu);
 
@@ -960,7 +961,7 @@ void herc_SsUtKeyOff(CPUState* cpu);
 /* Library: LIBSND */
 void herc_SsUtKeyOffV(CPUState* cpu);
 
-/* Original signature: short SsUtKeyOn(short seq_sep_no, short vab_id, short prog_id, short note, short fine, short voll, short volr) */
+/* Original signature: short SsUtKeyOn(short vab_id, short prog, short tone, short note, short fine, short voll, short volr) */
 /* Library: LIBSND */
 void herc_SsUtKeyOn(CPUState* cpu);
 

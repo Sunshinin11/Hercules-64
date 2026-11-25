@@ -6,6 +6,7 @@
 #include <vi.h>
 #include "n64_rt.h"
 #include "herc_psyq.h"
+#include "herc_movies.h"
 #include "herc_texture_atlas.h"
 #include "herc_texture_store.h"
 #include "herc_native_mesh.h"
@@ -400,6 +401,26 @@ static void fps_tick(int buf_idx) {
     fps_draw(buf_idx, shown);
 }
 #endif
+void herc_before_movie(void) {
+    if (s_rdpq_attached) {
+        rdpq_detach_wait();
+        s_rdpq_attached = false;
+    } else {
+        rspq_wait();
+    }
+    s_frame_open = false;
+    s_prims_since_present = false;
+    ps_invalidate();
+}
+
+void herc_after_movie(void) {
+    init_framebuffers_if_needed();
+    vi_set_yscale(256.0f);
+    surface_t visible = s_ps1_fb[s_phys_shown];
+    visible.width = s_draw_buffers[s_draw_buf_idx].w;
+    visible.height = s_draw_buffers[s_draw_buf_idx].h;
+    vi_show(&visible);
+}
 volatile int g_herc_stage = 0;   /* diagnostico: onde o jogo esta dentro de psyq_present_frame */
 void psyq_present_frame(void) {
     g_herc_stage = 1;

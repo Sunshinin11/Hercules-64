@@ -295,6 +295,13 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - O HUD e os sprites desse produtor entram na OT nativa com dimensões, UV e CLUT. O desenho mantém a página de textura ativa no momento em que visita o registro.
 - No ares, a auditoria comparou os campos logo após a escrita original. Os primeiros 9.903 SPRT tiveram zero divergências. O fluxo sem auditoria ainda precisa de teste em movimento.
 
+### F8 – Filmes e áudio no cartucho
+
+- O título toca filmes H.264 de 320 × 240 com os quadros de referência limitados e duas superfícies de vídeo RGBA16. A conversão mantém a cadência original e a trilha em WAV64. A conversão padrão do SDK excedia a RAM em um dos filmes que antecedem a primeira fase.
+- Os 27 filmes e suas trilhas, 24 bancos de efeitos, 17 sequências MID64, 12 bancos SF64 e 113 faixas XA únicas caberam na ROM de teste de 67.043.328 bytes. O ares reproduziu até o final os quatro filmes chamados pelo roteiro e carregou a primeira fase. O mixer submeteu PCM com pico não nulo e a música tocou no título e na fase.
+- Os conversores usam o disco local e escrevem em `filesystem`: `tools/build_movies.py`, `tools/build_sound_banks.py`, `tools/build_music.py` e `tools/build_xa.py`. A mídia gerada fica fora do Git. O build rastreia as opções usadas pelos objetos e as atualizações nos diretórios de mídia.
+- Ainda faltam comparar as envoltórias e os pontos de loop com o original, conferir retomada de música após pausa e exercitar todas as chamadas de efeitos e falas no jogo.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

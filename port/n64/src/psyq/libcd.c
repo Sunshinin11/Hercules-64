@@ -1,9 +1,10 @@
-﻿/* port/n64/src/psyq/libcd.c - PsyQ LIBCD native implementation for N64 */
+/* port/n64/src/psyq/libcd.c - PsyQ LIBCD native implementation for N64 */
 #include <stdio.h>
 #include <string.h>
 #include <libdragon.h>
 #include "n64_rt.h"
 #include "herc_psyq.h"
+#include "herc_sound.h"
 
 #define CdlStatStandby 0x02
 #define CdlComplete    0x02
@@ -220,83 +221,57 @@ void herc_CdSyncCallback(CPUState* cpu) {
     cpu->gpr[2] = old;
 }
 
+static uint8_t s_xa_channel;
+static bool s_xa_ready;
+
+static uint32_t cd_position_lba(uint32_t param) {
+    uint8_t minute = n64_mem_read_u8(param);
+    uint8_t second = n64_mem_read_u8(param + 1);
+    uint8_t sector = n64_mem_read_u8(param + 2);
+    return (FROM_BCD(minute) * 60 + FROM_BCD(second)) * 75 + FROM_BCD(sector) - 150;
+}
+
+void herc_cd_poll(CPUState *cpu) {
+    if (!s_xa_ready) return;
+    s_xa_ready = false;
+    if (s_cd_ready_cb) {
+        CPUState saved = *cpu;
+        cpu->gpr[4] = 1; /* Data ready after the native stream was accepted. */
+        cpu->gpr[5] = 0;
+        call_by_address(cpu, s_cd_ready_cb);
+        *cpu = saved;
+    }
+}
+
 void herc_CdControl(CPUState* cpu) {
-    uint8_t com = (uint8_t)cpu->gpr[4];
+    uint8_t command = (uint8_t)cpu->gpr[4];
     uint32_t param = cpu->gpr[5];
-    uint32_t res = cpu->gpr[6];
-
-    if (com == 2 /* CdlSetloc */ && param != 0) {
-        uint8_t bcd_m = n64_mem_read_u8(param + 0);
-        uint8_t bcd_s = n64_mem_read_u8(param + 1);
-        uint8_t bcd_f = n64_mem_read_u8(param + 2);
-        uint32_t m = FROM_BCD(bcd_m);
-        uint32_t s = FROM_BCD(bcd_s);
-        uint32_t f = FROM_BCD(bcd_f);
-        s_current_seek_lba = (m * 60 + s) * 75 + f - 150;
-        HLOG("[PSYQ] CdControl CdlSetloc -> LBA %lu (%02x:%02x:%02x)\n",
-               (unsigned long)s_current_seek_lba, bcd_m, bcd_s, bcd_f);
-    } else {
-        HLOG("[PSYQ] CdControl(com=%u, param=0x%08lX, res=0x%08lX)\n",
-               (unsigned)com, (unsigned long)param, (unsigned long)res);
+    uint32_t result = cpu->gpr[6];
+    switch (command) {
+        case 2: /* CdlSetloc */
+            if (param) s_current_seek_lba = cd_position_lba(param);
+            break;
+        case 6:  /* CdlReadN */
+        case 27: /* CdlReadS */
+            if (param) s_current_seek_lba = cd_position_lba(param);
+            if (s_current_seek_lba >= 148648 && s_current_seek_lba < 158504)
+                s_xa_ready = herc_xa_play(s_current_seek_lba, s_xa_channel);
+            break;
+        case 8: /* CdlStop */
+        case 9: /* CdlPause */
+            s_xa_ready = false;
+            herc_xa_stop();
+            break;
+        case 13: /* CdlSetfilter */
+            if (param) s_xa_channel = n64_mem_read_u8(param + 1);
+            break;
     }
-
-    if (res) {
-        n64_mem_write_u8(res, CdlStatStandby);
-    }
+    if (result) n64_mem_write_u8(result, CdlStatStandby);
     cpu->gpr[2] = 1;
 }
 
-void herc_CdControlB(CPUState* cpu) {
-    uint8_t com = (uint8_t)cpu->gpr[4];
-    uint32_t param = cpu->gpr[5];
-    uint32_t res = cpu->gpr[6];
-
-    if (com == 2 /* CdlSetloc */ && param != 0) {
-        uint8_t bcd_m = n64_mem_read_u8(param + 0);
-        uint8_t bcd_s = n64_mem_read_u8(param + 1);
-        uint8_t bcd_f = n64_mem_read_u8(param + 2);
-        uint32_t m = FROM_BCD(bcd_m);
-        uint32_t s = FROM_BCD(bcd_s);
-        uint32_t f = FROM_BCD(bcd_f);
-        s_current_seek_lba = (m * 60 + s) * 75 + f - 150;
-        HLOG("[PSYQ] CdControlB CdlSetloc -> LBA %lu (%02x:%02x:%02x)\n",
-               (unsigned long)s_current_seek_lba, bcd_m, bcd_s, bcd_f);
-    } else {
-        HLOG("[PSYQ] CdControlB(com=%u, param=0x%08lX, res=0x%08lX)\n",
-               (unsigned)com, (unsigned long)param, (unsigned long)res);
-    }
-
-    if (res) {
-        n64_mem_write_u8(res, CdlStatStandby);
-    }
-    cpu->gpr[2] = 1;
-}
-
-void herc_CdControlF(CPUState* cpu) {
-    uint8_t com = (uint8_t)cpu->gpr[4];
-    uint32_t param = cpu->gpr[5];
-    uint32_t res = cpu->gpr[6];
-
-    if (com == 2 /* CdlSetloc */ && param != 0) {
-        uint8_t bcd_m = n64_mem_read_u8(param + 0);
-        uint8_t bcd_s = n64_mem_read_u8(param + 1);
-        uint8_t bcd_f = n64_mem_read_u8(param + 2);
-        uint32_t m = FROM_BCD(bcd_m);
-        uint32_t s = FROM_BCD(bcd_s);
-        uint32_t f = FROM_BCD(bcd_f);
-        s_current_seek_lba = (m * 60 + s) * 75 + f - 150;
-        HLOG("[PSYQ] CdControlF CdlSetloc -> LBA %lu (%02x:%02x:%02x)\n",
-               (unsigned long)s_current_seek_lba, bcd_m, bcd_s, bcd_f);
-    } else {
-        HLOG("[PSYQ] CdControlF(com=%u, param=0x%08lX, res=0x%08lX)\n",
-               (unsigned)com, (unsigned long)param, (unsigned long)res);
-    }
-
-    if (res) {
-        n64_mem_write_u8(res, CdlStatStandby);
-    }
-    cpu->gpr[2] = 1;
-}
+void herc_CdControlB(CPUState* cpu) { herc_CdControl(cpu); }
+void herc_CdControlF(CPUState* cpu) { herc_CdControl(cpu); }
 
 void herc_CdIntToPos(CPUState* cpu) {
     uint32_t lba = cpu->gpr[4];
@@ -440,7 +415,10 @@ void herc_CdRead2(CPUState* cpu) {
     uint32_t mode = cpu->gpr[4];
     /* CdRead2(mode) so inicia a leitura em streaming do filme (sem buffer, sem contagem de setores):
      * nao pode cair em herc_CdRead, que trataria mode como setores e a1 como destino. [TEMP] filme pulado. */
-    HLOG("[TEMP] filme pulado: CdRead2(mode=0x%08lX)\n", (unsigned long)mode);
+#ifdef HERC_FMV_AUDIT
+    debugf("[FMV] CdRead2 seek=%lu mode=%lu\n", (unsigned long)s_current_seek_lba, (unsigned long)mode);
+#endif
+    HLOG("[CD] Filme sem arquivo nativo: LBA %lu\n", (unsigned long)s_current_seek_lba);
     cpu->gpr[2] = 1; /* sucesso */
 }
 
@@ -449,7 +427,7 @@ void herc_StSetStream(CPUState* cpu) {
     long mode = (long)cpu->gpr[4];
     long start = (long)cpu->gpr[5];
     long end = (long)cpu->gpr[6];
-    HLOG("[TEMP] filme pulado: StSetStream(mode=%ld, start=%ld, end=%ld)\n", mode, start, end);
+    HLOG("[FMV] StSetStream(mode=%ld, start=%ld, end=%ld)\n", mode, start, end);
     cpu->gpr[2] = 1;
 }
 

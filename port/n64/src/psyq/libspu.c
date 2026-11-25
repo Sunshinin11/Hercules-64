@@ -3,6 +3,7 @@
 #include <libdragon.h>
 #include "n64_rt.h"
 #include "herc_psyq.h"
+#include "herc_sound.h"
 
 void herc_SpuInit(CPUState* cpu) {
     HLOG("[PSYQ] SpuInit()\n");
@@ -93,10 +94,10 @@ void herc_SpuReadDecodedData(CPUState* cpu) {
 
 
 
-/* [TEMP] Fase A do audio: consultas do SPU silenciosas (nenhuma voz tocando). */
+/* The game uses these flags to recycle completed sound effects. */
 void herc_SpuGetAllKeysStatus(CPUState* cpu) {
     uint32_t p = cpu->gpr[4];
-    for (uint32_t i = 0; p && i < 24; i++) n64_mem_write_u8(p + i, 0); /* 0 = voz desligada */
+    for (uint32_t i = 0; p && i < 24; i++) n64_mem_write_u8(p + i, herc_sound_voice_playing(i));
     cpu->gpr[2] = 0;
 }
 void herc_SpuRGetAllKeysStatus(CPUState* cpu) { herc_SpuGetAllKeysStatus(cpu); }

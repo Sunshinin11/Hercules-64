@@ -3,6 +3,7 @@
 #include <libdragon.h>
 #include "n64_rt.h"
 #include "herc_psyq.h"
+#include "herc_sound.h"
 
 extern void call_by_address(CPUState* cpu, uint32_t addr);
 
@@ -88,6 +89,17 @@ static void update_pad_buffer(uint32_t buf, joypad_port_t port) {
         extern uint32_t psyq_get_frame_counter(void);
         uint32_t fr = psyq_get_frame_counter();
         if (fr >= 60 && (fr % 50) < 6) btn &= ~((1u << 3) | (1u << 14));
+    }
+#endif
+#ifdef HERC_GAMEPLAY_AUDIT
+    if (port == JOYPAD_PORT_1 && g_n64_engine == 1) {
+        extern uint32_t psyq_get_frame_counter(void);
+        uint32_t frame = psyq_get_frame_counter();
+        if (frame >= 1850 && frame < 2450) {
+            btn &= ~(1u << 5);
+            if (frame % 100 < 7) btn &= ~(1u << 15);
+            if (frame % 150 < 7) btn &= ~(1u << 14);
+        }
     }
 #endif
     n64_mem_write_u8(buf + 0, 0x00);                         /* Status: OK */
@@ -211,6 +223,7 @@ void herc_VSync(CPUState* cpu) {
 
     uint32_t t0 = timer_ticks();
     while ((s_vbl_count - s_target_vbl) < 0) {
+        herc_sound_poll();
         /* Safety timeout: 100ms */
         if ((timer_ticks() - t0) > (TICKS_PER_SECOND / 10)) {
             s_vbl_count = s_target_vbl;
@@ -222,6 +235,8 @@ void herc_VSync(CPUState* cpu) {
     /* Keep PsyQ hardware VSync count in guest RAM up to date */
     n64_mem_write_u32(0x800297E8, (uint32_t)s_vbl_count);
 
+    herc_sound_poll();
+    herc_cd_poll(cpu);
     s_vsync_count += (mode == 0 ? 1 : mode);
     poll_and_update_all_pads();
     {   /* ticks do som: 60/s, 2 por VSync(0) a 30 quadros/s */

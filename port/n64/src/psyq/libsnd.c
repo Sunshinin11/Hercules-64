@@ -3,6 +3,7 @@
 #include <libdragon.h>
 #include "n64_rt.h"
 #include "herc_psyq.h"
+#include "herc_sound.h"
 
 void herc_SsInit(CPUState* cpu) {
     HLOG("[PSYQ] SsInit()\n");
@@ -16,21 +17,25 @@ void herc_SsSetTickMode(CPUState* cpu) {
 }
 
 void herc_SsSetMVol(CPUState* cpu) {
+    herc_sound_set_volume((short)cpu->gpr[4], (short)cpu->gpr[5]);
     HLOG("[PSYQ] SsSetMVol(vol_l=%ld, vol_r=%ld)\n", (long)cpu->gpr[4], (long)cpu->gpr[5]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsSeqPause(CPUState* cpu) {
+    herc_music_stop((short)cpu->gpr[4]);
     HLOG("[PSYQ] SsSeqPause(%ld)\n", (long)cpu->gpr[4]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsSeqReplay(CPUState* cpu) {
+    herc_music_replay((short)cpu->gpr[4]);
     HLOG("[PSYQ] SsSeqReplay(%ld)\n", (long)cpu->gpr[4]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsQuit(CPUState* cpu) {
+    herc_sound_suspend();
     HLOG("[PSYQ] SsQuit()\n");
     cpu->gpr[2] = 0;
 }
@@ -94,25 +99,29 @@ void herc_SsStart2(CPUState* cpu) {
 
 void herc_SsSeqOpen(CPUState* cpu) {
     HLOG("[PSYQ] SsSeqOpen(addr=0x%08lX, vab=%ld)\n", (unsigned long)cpu->gpr[4], (long)cpu->gpr[5]);
-    cpu->gpr[2] = 0; /* seq id = 0 */
+    cpu->gpr[2] = (uint32_t)herc_music_open(cpu->gpr[4], (short)cpu->gpr[5]);
 }
 
 void herc_SsSeqClose(CPUState* cpu) {
+    herc_music_close((short)cpu->gpr[4]);
     HLOG("[PSYQ] SsSeqClose(%ld)\n", (long)cpu->gpr[4]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsSeqPlay(CPUState* cpu) {
+    herc_music_play((short)cpu->gpr[4], (short)cpu->gpr[6] == 0);
     HLOG("[PSYQ] SsSeqPlay(%ld, %ld, %ld)\n", (long)cpu->gpr[4], (long)cpu->gpr[5], (long)cpu->gpr[6]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsSeqStop(CPUState* cpu) {
+    herc_music_stop((short)cpu->gpr[4]);
     HLOG("[PSYQ] SsSeqStop(%ld)\n", (long)cpu->gpr[4]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsSeqSetVol(CPUState* cpu) {
+    herc_music_volume((short)cpu->gpr[4], (short)cpu->gpr[5], (short)cpu->gpr[6]);
     cpu->gpr[2] = 0;
 }
 
@@ -150,6 +159,7 @@ void herc_SsSepSetVol(CPUState* cpu) {
 
 void herc_SsVabOpenHeadSticky(CPUState* cpu) {
     short vab_id = (short)cpu->gpr[5];
+    herc_sound_open_bank(vab_id, cpu->gpr[4]);
     HLOG("[PSYQ] SsVabOpenHeadSticky(addr=0x%08lX, vab=%d, sb=0x%08lX) -> %d\n",
            (unsigned long)cpu->gpr[4], (int)vab_id, (unsigned long)cpu->gpr[6], (int)vab_id);
     cpu->gpr[2] = (uint32_t)(uint16_t)vab_id;
@@ -157,6 +167,7 @@ void herc_SsVabOpenHeadSticky(CPUState* cpu) {
 
 void herc_SsVabOpenHead(CPUState* cpu) {
     short vab_id = (short)cpu->gpr[5];
+    herc_sound_open_bank(vab_id, cpu->gpr[4]);
     HLOG("[PSYQ] SsVabOpenHead(addr=0x%08lX, vab=%d) -> %d\n",
            (unsigned long)cpu->gpr[4], (int)vab_id, (int)vab_id);
     cpu->gpr[2] = (uint32_t)(uint16_t)vab_id;
@@ -164,12 +175,14 @@ void herc_SsVabOpenHead(CPUState* cpu) {
 
 void herc_SsVabOpenHeadWithMode(CPUState* cpu) {
     short vab_id = (short)cpu->gpr[5];
+    herc_sound_open_bank(vab_id, cpu->gpr[4]);
     HLOG("[PSYQ] SsVabOpenHeadWithMode(addr=0x%08lX, vab=%d) -> %d\n",
            (unsigned long)cpu->gpr[4], (int)vab_id, (int)vab_id);
     cpu->gpr[2] = (uint32_t)(uint16_t)vab_id;
 }
 
 void herc_SsVabTransBody(CPUState* cpu) {
+    herc_sound_load_bank((short)cpu->gpr[5], cpu->gpr[4]);
     HLOG("[PSYQ] SsVabTransBody(addr=0x%08lX, vab=%ld)\n", (unsigned long)cpu->gpr[4], (long)cpu->gpr[5]);
     cpu->gpr[2] = cpu->gpr[5];
 }
@@ -179,26 +192,42 @@ void herc_SsVabTransCompleted(CPUState* cpu) {
 }
 
 void herc_SsVabClose(CPUState* cpu) {
+    herc_sound_close_bank((short)cpu->gpr[4]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsUtKeyOn(CPUState* cpu) {
-    cpu->gpr[2] = 0;
+    uint32_t stack = cpu->gpr[29];
+    cpu->gpr[2] = (uint32_t)herc_sound_key_on((short)cpu->gpr[4], (short)cpu->gpr[5],
+                                            (short)cpu->gpr[6], (short)cpu->gpr[7],
+                                            (short)n64_mem_read_u32(stack + 16),
+                                            (short)n64_mem_read_u32(stack + 20),
+                                            (short)n64_mem_read_u32(stack + 24), -1);
 }
 
 void herc_SsUtKeyOff(CPUState* cpu) {
-    cpu->gpr[2] = 0;
+    bool stopped = herc_sound_key_off((short)cpu->gpr[4], (short)cpu->gpr[5],
+                                      (short)cpu->gpr[6], (short)cpu->gpr[7],
+                                      (short)n64_mem_read_u32(cpu->gpr[29] + 16));
+    cpu->gpr[2] = stopped ? cpu->gpr[4] : (uint32_t)-1;
 }
 
 void herc_SsUtKeyOnV(CPUState* cpu) {
-    cpu->gpr[2] = 0;
+    uint32_t stack = cpu->gpr[29];
+    cpu->gpr[2] = (uint32_t)herc_sound_key_on((short)cpu->gpr[5], (short)cpu->gpr[6],
+                                            (short)cpu->gpr[7], (short)n64_mem_read_u32(stack + 16),
+                                            (short)n64_mem_read_u32(stack + 20),
+                                            (short)n64_mem_read_u32(stack + 24),
+                                            (short)n64_mem_read_u32(stack + 28), (short)cpu->gpr[4]);
 }
 
 void herc_SsUtKeyOffV(CPUState* cpu) {
+    herc_sound_stop_voice((short)cpu->gpr[4]);
     cpu->gpr[2] = 0;
 }
 
 void herc_SsUtFlush(CPUState* cpu) {
+    herc_sound_poll();
     cpu->gpr[2] = 0;
 }
 
@@ -222,7 +251,10 @@ void herc_SsUtReverbOn(CPUState* cpu) {
  * O audio real (VAB->VADPCM, sequenciador, mixer) e a fase B. */
 void herc_SsSeqCalledTbyT(CPUState* cpu)   { cpu->gpr[2] = 0; }
 void herc_SsUtGetDetVVol(CPUState* cpu)    { cpu->gpr[2] = 0; }
-void herc_SsUtSetDetVVol(CPUState* cpu)    { cpu->gpr[2] = 0; }
+void herc_SsUtSetDetVVol(CPUState* cpu) {
+    herc_sound_set_voice_volume((short)cpu->gpr[4], (short)cpu->gpr[5], (short)cpu->gpr[6]);
+    cpu->gpr[2] = 0;
+}
 void herc_SsUtGetVVol(CPUState* cpu)       { cpu->gpr[2] = 0; }
 void herc_SsUtSetVVol(CPUState* cpu)       { cpu->gpr[2] = 0; }
 void herc_SsUtGetProgAtr(CPUState* cpu)    { HLOG("[TEMP] audio mudo: SsUtGetProgAtr\n"); cpu->gpr[2] = (uint32_t)-1; }
