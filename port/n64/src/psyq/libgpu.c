@@ -84,7 +84,11 @@ static inline void herc_tmem_load(const void *data, int tformat) {
     }
     rdpq_set_texture_image_raw(0, PhysicalAddr(data), FMT_RGBA16, pitch / 2, gh);
     rdpq_load_block(TILE1, 0, 0, 1024, pitch);
-}static uint32_t s_gen_counter = 0;   /* geracao: muda cada vez que uma entrada de textura/paleta e (re)preenchida */
+}
+#ifdef HERC_TEX_QUEUE_AUDIT
+static uint32_t s_tlut_reads_after_wait, s_texture_reads_after_wait;
+#endif
+static uint32_t s_gen_counter = 0;   /* geracao: muda cada vez que uma entrada de textura/paleta e (re)preenchida */
 static inline void ps_invalidate(void) { s_ps.mode_ok = false; s_ps.tlut_ok = false; s_ps.tex_ok = false; s_tcfg_fmt = -1; }
 
 #ifdef HERC_PROF
@@ -491,6 +495,12 @@ void psyq_present_frame(void) {
         vi_debug_dump(1);
     }
     s_frame_counter++;
+#ifdef HERC_TEX_QUEUE_AUDIT
+    if ((s_frame_counter & 255u) == 0u)
+        debugf("[TMEM] late reads: textures=%lu palettes=%lu at frame %lu\n",
+               (unsigned long)s_texture_reads_after_wait, (unsigned long)s_tlut_reads_after_wait,
+               (unsigned long)s_frame_counter);
+#endif
 #ifdef HERC_NATIVE_OT_CHECK
     if ((s_frame_counter % 300u) == 0u) {
         HERR("[NATIVE_OT_CHECK] frame=%lu checked=%lu mismatches=%lu\n",
@@ -829,11 +839,14 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
 /* Uma passada de desenho texturizado: modo, paleta, combinador, mistura (abr < 0 = opaco) e upload da textura.
  * PS1: abr 0 = B/2+F/2, 1 = B+F, 2 = B-F (aproximado por escurecimento), 3 = B+F/4.
  * Modo, paleta e textura iguais aos da passada anterior nao sao reenviados (ver s_ps / ps_invalidate). */
-static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, uint32_t tlut_gen, int abr,
+static void herc_tex_pass(TexCacheEntry *e, int tformat, PalEntry *palette, uint16_t *tlut, int abr,
                           uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code, bool shaded) {
+    const uint32_t tlut_gen = palette ? palette->gen : 0;
 #ifdef HERC_PROF
     pf_pass++;
 #endif
+    /* Marcamos a leitura quando o DMA é enfileirado. Entre buscar a paleta e
+     * desenhar, uma busca de textura pode atualizar s_tex_synced_seq, e vice-versa. */
     /* Variante de subtracao (HERC_SUB_IA16) nao usa o cache de estado */
 #ifdef HERC_SUB_IA16
     const bool sub = (abr == 2 && tformat < 2);   /* Driver 2: escurece B*(1-intensidade); ainda nao medido no Ares */
@@ -846,12 +859,20 @@ static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, uint32_
         rdpq_mode_filter(FILTER_POINT);
         rdpq_mode_alphacompare(1);
         rdpq_mode_tlut(TLUT_IA16);
+#ifdef HERC_TEX_QUEUE_AUDIT
+        if (palette->use_seq <= s_tex_synced_seq) s_tlut_reads_after_wait++;
+#endif
+        palette->use_seq = ++s_tex_use_seq;
         rdpq_tex_upload_tlut(tlut, 0, tformat == 0 ? 16 : 256);
         uint8_t mi = r0 > g0 ? (r0 > b0 ? r0 : b0) : (g0 > b0 ? g0 : b0);
         int ma = (code & 1) ? 255 : (mi * 2 > 255 ? 255 : mi * 2);
         rdpq_set_prim_color(RGBA32(0, 0, 0, ma));
         rdpq_mode_combiner(RDPQ_COMBINER1((ZERO, ZERO, ZERO, ZERO), (TEX0, ZERO, PRIM, ZERO)));
         rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, IN_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
+#ifdef HERC_TEX_QUEUE_AUDIT
+        if (e->use_seq <= s_tex_synced_seq) s_texture_reads_after_wait++;
+#endif
+        e->use_seq = ++s_tex_use_seq;
         rdpq_tex_upload(TILE0, &e->surf, NULL);
         return;
     }
@@ -914,6 +935,10 @@ static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, uint32_
 #ifdef HERC_PROF
         uint64_t pf_l0 = (uint64_t)timer_ticks(); pf_tlutup++;
 #endif
+#ifdef HERC_TEX_QUEUE_AUDIT
+        if (palette->use_seq <= s_tex_synced_seq) s_tlut_reads_after_wait++;
+#endif
+        palette->use_seq = ++s_tex_use_seq;
         rdpq_tex_upload_tlut(tlut, 0, tformat == 0 ? 16 : 256);
 #ifdef HERC_PROF
         pf_tlutup_t += (uint64_t)timer_ticks() - pf_l0;
@@ -924,6 +949,10 @@ static void herc_tex_pass(TexCacheEntry *e, int tformat, uint16_t *tlut, uint32_
 #ifdef HERC_PROF
         uint64_t pf_u0 = (uint64_t)timer_ticks(); pf_texup++;
 #endif
+#ifdef HERC_TEX_QUEUE_AUDIT
+        if (e->use_seq <= s_tex_synced_seq) s_texture_reads_after_wait++;
+#endif
+        e->use_seq = ++s_tex_use_seq;
         herc_tmem_load(e->data, tformat);
 #ifdef HERC_PROF
         pf_texup_t += (uint64_t)timer_ticks() - pf_u0;
@@ -958,7 +987,7 @@ static void draw_sprt_impl(int16_t x0, int16_t y0, int16_t w, int16_t h,
             for (int pass = 0; pass < passes; pass++) {
                 uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
                 int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
-                herc_tex_pass(e, tformat, tl, pe ? pe->gen : 0, blend, r0, g0, b0, code, false);
+                herc_tex_pass(e, tformat, pe, tl, blend, r0, g0, b0, code, false);
                 rdpq_texture_rectangle(TILE0, draw_x, draw_y, draw_x + pw, draw_y + ph, uu - bu, vv - bv);
             }
             ox += pw;
@@ -1092,7 +1121,7 @@ static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t
         for (int pass = 0; pass < passes; pass++) {
             uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
             int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
-            herc_tex_pass(e, tformat, tl, pe ? pe->gen : 0, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
+            herc_tex_pass(e, tformat, pe, tl, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
 #ifdef HERC_PROF
             uint64_t pf_g0 = (uint64_t)timer_ticks(); g_pf_part[2] += pf_g0 - pf_b; pf_b = pf_g0;
 #endif
@@ -1153,7 +1182,7 @@ static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t
             for (int pass = 0; pass < passes; pass++) {
                 uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
                 int blend = (code & 2) ? ((passes == 2 && pass == 0) ? -1 : abr) : -1;
-                herc_tex_pass(e, tformat, tl, pe ? pe->gen : 0, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
+                herc_tex_pass(e, tformat, pe, tl, blend, colors[0][0], colors[0][1], colors[0][2], code, shaded);
                 for (int t = 0; t < ntri; t++) {
                     int n = cn[t];
                     if (!n) continue;
@@ -2161,7 +2190,7 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
     for (int pass = 0; pass < passes; pass++) {
         uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
         int blend = (pass == 0) ? e->blend0 : e->abr;
-        herc_tex_pass(tex, e->tformat, tl, pe ? pe->gen : 0, blend,
+        herc_tex_pass(tex, e->tformat, pe, tl, blend,
                       np->colors[0][0], np->colors[0][1], np->colors[0][2],
                       np->code, e->shaded != 0);
 #ifdef HERC_PROF
