@@ -2455,15 +2455,16 @@ static void prod_dump_report(void) {
 #endif
 
 #ifdef HERC_EMIT_AUDIT
-typedef struct { uint32_t pkt, col, xy[4]; uint16_t uv[4], clut, tpage; } AuditRec;
+typedef struct { uint32_t pkt, col, xy[4]; uint16_t uv[4], clut, tpage; unsigned producer; } AuditRec;
 static AuditRec s_audit[1024];
 static int s_audit_n = 0;
 static uint32_t s_audit_total = 0, s_audit_bad = 0;
+static uint32_t s_audit_by_producer[5];
 
-void herc_emit_audit(uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage) {
+void herc_emit_audit(unsigned producer, uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage) {
     if (s_audit_n >= 1024) return;
     AuditRec *r = &s_audit[s_audit_n++];
-    r->pkt = pkt; r->col = col; r->clut = clut; r->tpage = tpage;
+    r->producer = producer; r->pkt = pkt; r->col = col; r->clut = clut; r->tpage = tpage;
     for (int i = 0; i < 4; i++) { r->xy[i] = xy[i]; r->uv[i] = uv[i]; }
 }
 
@@ -2477,6 +2478,8 @@ static void audit_check(void) {
         bool bad = (g_col != r->col) || g_clut != r->clut || g_tp != r->tpage;
         for (int i = 0; i < 4; i++) bad |= (g_xy[i] != r->xy[i]) || (g_uv[i] != r->uv[i]);
         s_audit_total++;
+        if (r->producer < sizeof(s_audit_by_producer) / sizeof(*s_audit_by_producer))
+            s_audit_by_producer[r->producer]++;
         if (bad) {
             s_audit_bad++;
             if (s_audit_bad <= 12) {
@@ -2488,7 +2491,10 @@ static void audit_check(void) {
     }
     s_audit_n = 0;
     static uint32_t s_audit_calls = 0;
-    if (s_audit_total && (++s_audit_calls % 200u) == 0u) HERR("[AUDIT] total=%lu divergentes=%lu\n", (unsigned long)s_audit_total, (unsigned long)s_audit_bad);
+    if (s_audit_total && (++s_audit_calls % 200u) == 0u) {
+        HERR("[AUDIT] total=%lu divergentes=%lu scaled=%lu\n", (unsigned long)s_audit_total,
+             (unsigned long)s_audit_bad, (unsigned long)s_audit_by_producer[4]);
+    }
 }
 #endif
 

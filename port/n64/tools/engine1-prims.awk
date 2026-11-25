@@ -18,7 +18,7 @@ BEGIN {
     patch["8003F114"] = ""
     patch["8003F118"] = ""
     patch["8003F11C"] = "    herc_native_ft4_emit(cpu->gpr[13], cpu->gpr[19], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
-    audit_call["8003F11C"] = "    herc_emit_audit(cpu->gpr[13], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
+    audit_call["8003F11C"] = "    herc_emit_audit(0, cpu->gpr[13], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
 
     # --- 8003EA8C: irma de 8003EDD0 (r13=pacote, r15=slot, r21=cor, r17=clut), xy/uv em dois ramos (espelhado ou nao) ---
     patch["8003EC04"] = "    np_xy[0] = cpu->gpr[2];"
@@ -40,7 +40,7 @@ BEGIN {
     patch["8003ED30"] = "    np_tpage = (uint16_t)cpu->gpr[3];"
     patch["8003ED40"] = ""
     patch["8003ED4C"] = "    herc_native_ft4_emit(cpu->gpr[13], cpu->gpr[15], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[17], np_tpage);"
-    audit_call["8003ED4C"] = "    herc_emit_audit(cpu->gpr[13], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[17], np_tpage);"
+    audit_call["8003ED4C"] = "    herc_emit_audit(1, cpu->gpr[13], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[17], np_tpage);"
 
     # --- 8004459C: builds FT4 records after projecting four vertices.
     # The legacy path linked the packet before the fourth XY was written.
@@ -58,7 +58,7 @@ BEGIN {
     patch["800448B4"] = ""
     patch["800448C0"] = ""
     patch["80044900"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_native_ft4_emit(cpu->gpr[11], cpu->gpr[18], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
-    audit_call["80044900"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_emit_audit(cpu->gpr[11], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
+    audit_call["80044900"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_emit_audit(2, cpu->gpr[11], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[21], np_tpage);"
 
     # --- 80044228: variant of the projected FT4 producer with a different frame layout.
     patch["800443B8"] = "    np_uv[0] = (uint16_t)cpu->gpr[2];"
@@ -75,23 +75,42 @@ BEGIN {
     patch["80044510"] = ""
     patch["80044514"] = ""
     patch["80044554"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_native_ft4_emit(cpu->gpr[12], cpu->gpr[14], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[19], np_tpage);"
-    audit_call["80044554"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_emit_audit(cpu->gpr[12], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[19], np_tpage);"
-    n_funcs = 4
+    audit_call["80044554"] = "    np_xy[3] = n64_gte_read_data(14);\n    herc_emit_audit(3, cpu->gpr[12], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[19], np_tpage);"
+    # 8003F1AC emits scaled FT4s. The four UVs are prepared before either mirror branch.
+    patch["8003F300"] = "    np_uv[0] = (uint16_t)cpu->gpr[2];"
+    patch["8003F33C"] = "    np_uv[1] = (uint16_t)cpu->gpr[4];"
+    patch["8003F340"] = "    np_uv[2] = (uint16_t)cpu->gpr[6];"
+    patch["8003F348"] = "    np_uv[3] = (uint16_t)cpu->gpr[3];"
+    patch["8003F3C4"] = "    np_xy[0] = cpu->gpr[3];"
+    patch["8003F3D8"] = "    np_xy[1] = cpu->gpr[2];"
+    patch["8003F404"] = "    np_xy[2] = cpu->gpr[4];"
+    patch["8003F3F4"] = "    np_xy[3] = cpu->gpr[3];"
+    patch["8003F41C"] = "    np_col = cpu->gpr[22];"
+    patch["8003F420"] = ""
+    patch["8003F424"] = ""
+    patch["8003F42C"] = "    np_tpage = (uint16_t)cpu->gpr[3];"
+    patch["8003F448"] = ""
+    patch["8003F44C"] = "    herc_native_ft4_emit(cpu->gpr[11], cpu->gpr[15], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[24], np_tpage);"
+    audit_call["8003F44C"] = "    herc_emit_audit(4, cpu->gpr[11], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[24], np_tpage);"
+    n_funcs = 5
 }
-/^void ov_[0-9A-F_]+_func_(8003EDD0|8003EA8C|8004459C|80044228)\([^;]*$/ { prims = 1; projected = /func_(8004459C|80044228)/ }
+/^void ov_[0-9A-F_]+_func_(8003EDD0|8003EA8C|8004459C|80044228|8003F1AC)\([^;]*$/ {
+    prims = 1
+    tracks_resume = /func_(8004459C|80044228|8003F1AC)/
+}
 prims && /^\{/ {
     print
-    if (projected) print "    uint32_t np_xy[4] = {0}; uint16_t np_uv[4] = {0}; uint32_t np_col = 0; uint16_t np_tpage = 0;"
+    if (tracks_resume) print "    uint32_t np_xy[4] = {0}; uint16_t np_uv[4] = {0}; uint32_t np_col = 0; uint16_t np_tpage = 0;"
     else print "    uint32_t np_xy[4]; uint16_t np_uv[4]; uint32_t np_col; uint16_t np_tpage;"
-    if (projected) print "    bool np_resume = false;"
+    if (tracks_resume) print "    bool np_resume = false;"
     declarations++
     next
 }
-projected && /case 0x80044(79C|7B8|7CC|8D8|900|404|420|434|52C|554)u: goto/ {
+tracks_resume && /case 0x800(44(79C|7B8|7CC|8D8|900|404|420|434|52C|554)|3F(34C|364|374))u: goto/ {
     sub(/: goto/, ": np_resume = true; goto")
     resume_entries++
 }
-projected && /^block_80044(6E4|34C):/ {
+tracks_resume && /^block_800(44(6E4|34C)|3F2EC):/ {
     print
     print "    np_resume = false;"
     next
@@ -102,13 +121,13 @@ prims && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
         if (audit) {
             # auditoria: mantem a escrita original e so captura os campos; o emissor compara depois
             print
-            if (projected) print "    if (!np_resume) {"
+            if (tracks_resume) print "    if (!np_resume) {"
             if (pc in audit_call)
                 print audit_call[pc]
             else if (patch[pc] != "")
                 print patch[pc]
-            if (projected) print "    }"
-        } else if (projected) {
+            if (tracks_resume) print "    }"
+        } else if (tracks_resume) {
             print "    if (np_resume) {"
             print
             if (patch[pc] != "") {
@@ -122,7 +141,7 @@ prims && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
         next
     }
 }
-/^\}/ { prims = 0; projected = 0 }
+/^\}/ { prims = 0; tracks_resume = 0 }
 { print }
 END {
     for (pc in patch) {
@@ -131,7 +150,7 @@ END {
             bad = 1
         }
     }
-    if (declarations != n_funcs || resume_entries != 10) {
+    if (declarations != n_funcs || resume_entries != 13) {
         print "engine1-prims: function declaration count " declarations > "/dev/stderr"
         bad = 1
     }

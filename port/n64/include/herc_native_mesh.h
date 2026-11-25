@@ -105,7 +105,7 @@ static inline bool herc_native_mesh_ft4(uint32_t xy0, uint32_t xy1, uint32_t xy2
 
 #ifdef HERC_EMIT_AUDIT
 /* auditoria (tools/engine1-prims.awk -v audit=1): as escritas originais ficam; DrawOTag compara a captura com o pacote */
-void herc_emit_audit(uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage);
+void herc_emit_audit(unsigned producer, uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage);
 #endif
 
 /* Emite um POLY_FT4 montado campo a campo pelas funcoes de objeto do engine1 (tools/engine1-prims.awk).

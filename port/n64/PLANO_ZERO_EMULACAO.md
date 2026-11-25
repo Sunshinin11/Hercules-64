@@ -275,6 +275,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - O ares carregou o título, o engine1 e a primeira fase e produziu as capturas 2500 e 3500. As diferenças de 1005 e 1344 pixels em relação à referência são as mesmas observadas na variação anterior de layout.
 - A resolução dos arquivos do jogo por nome ou ID continua no roteiro.
 
+### F5c (4) – FT4 de sprites escalados
+
+- O produtor 8003F1AC envia os quatro vértices, UVs, paleta e cores à OT nativa. Entradas que retomam uma emissão iniciada no meio do pacote preservam o caminho anterior.
+- Na primeira fase, a auditoria no ares chegou a 27.511 pacotes, incluindo 1.110 deste produtor, com zero divergências.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**
