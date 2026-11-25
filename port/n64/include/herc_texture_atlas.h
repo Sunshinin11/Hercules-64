@@ -8,4 +8,6 @@ void herc_atlas_prepare_shadow(uint16_t *shadow, int x, int y, int width, int he
 bool herc_atlas_bind(uint32_t source, int x, int y, int width, int height, int format);
 bool herc_atlas_read_tile(int x, int y, int format, void *output);
 
+bool herc_atlas_read_palette(const uint16_t *row, int x, int y, int format, uint16_t *output);
+
 #endif

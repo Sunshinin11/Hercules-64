@@ -695,12 +695,14 @@ static PalEntry* pal_cache_get(uint16_t clut, int format) {
     const int n = format == 0 ? 16 : 256;
     herc_atlas_prepare_shadow(s_vram, x, y, n, 1, false);
     const uint16_t *row = &s_vram[y * 1024];
-    for (int i = 0; i < n; i++) {
-        uint16_t c15 = row[(x + i) & 1023];
-        uint16_t c = ps1_to_rdp_color(c15);
-        p->tlut[i] = c;
-        p->opq[i] = (c15 & 0x8000) ? 0 : c;
-        p->stp[i] = (c15 & 0x8000) ? c : 0;
+    if (!herc_atlas_read_palette(row, x, y, format, p->tlut)) {
+        for (int i = 0; i < n; i++) {
+            uint16_t c15 = row[(x + i) & 1023];
+            uint16_t c = ps1_to_rdp_color(c15);
+            p->tlut[i] = c;
+            p->opq[i] = (c15 & 0x8000) ? 0 : c;
+            p->stp[i] = (c15 & 0x8000) ? c : 0;
+        }
     }
     /* O RDP le a RAM direto: descarregar o cache de dados da CPU */
     data_cache_hit_writeback(p->tlut, n * 2);

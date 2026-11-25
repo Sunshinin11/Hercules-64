@@ -253,6 +253,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Com dez uploads no atlas, o ares usou 24 blocos CI8 e 1.136 blocos RGBA16. Uma segunda execução comparou todas as palavras dos 1.160 blocos com a conversão de referência dentro da mesma ROM, com zero divergências, e chegou a engine1 e ov1.
 - A inspeção entre builds mostrou a diferença já registrada nas manchas semitransparentes no quadro 2500 e outra pose de animação no quadro 3500. Ainda não há equivalência visual completa entre builds. Paletas independentes, regiões montadas por vários uploads e a retirada da reserva da VRAM seguem abertas.
 
+### F6f – Paletas no atlas
+
+- O empacotador inclui as três tabelas da paleta, normal, opaca e semitransparente. O runtime usa o conjunto pronto quando as palavras de origem coincidem exatamente. Paletas ausentes ou que mudaram continuam pelo caminho atual.
+- Nove localizações de paleta foram verificadas por CRC e pela separação do bit STP. A ROM no ares registrou 212 leituras de paleta e chegou à primeira fase. As capturas em 2500 e 3500 ficaram em posições de câmera diferentes das da referência, portanto não constituem comparação visual equivalente.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

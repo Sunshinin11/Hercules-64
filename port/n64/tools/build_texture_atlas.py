@@ -173,6 +173,28 @@ def pack_direct_uploads(events, requests, directory):
                 u = (column % 64) << (2 - fmt)
                 tiles.extend(source.tile(page, fmt, u, row % 256))
         entries[key] = tiles
+    # Palette colors are keyed by their exact source words, including STP.
+    image = Capture()
+    applied = 0
+    for request in requests:
+        if request["kind"] != "palette":
+            continue
+        epoch = request["epoch"]
+        if not applied <= epoch <= len(events):
+            raise ValueError("palette request references an invalid epoch")
+        for event in events[applied:epoch]:
+            image.apply(event, directory)
+        applied = epoch
+        clut, fmt = request["key"]
+        x, y = (clut & 63) * 16, (clut >> 6) & 511
+        width = 16 if fmt == 0 else 256
+        words = [image.word(x + column, y) for column in range(width)]
+        raw = struct.pack(f">{width}H", *words)
+        cooked = image.palette(clut, fmt)
+        if f"{zlib.crc32(cooked):08x}" != request["crc32"]:
+            raise ValueError(f"palette CRC differs at frame {request['frame']}")
+        entries[x, y, width, 1, fmt + 3, raw] = cooked
+
     if not 0 < len(entries) <= 64:
         raise ValueError("expected 1 to 64 distinct aligned uploads")
     header = bytearray(struct.pack(">4sI", b"HTA2", len(entries)))

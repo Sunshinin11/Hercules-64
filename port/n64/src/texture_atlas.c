@@ -49,21 +49,30 @@ static bool atlas_open(void) {
         if (!atlas_read(sizeof(header) + i * record_size, asset, record_size))
             goto invalid;
         if (v1) asset->format = 2;
-        if (asset->format > 2) goto invalid;
+        if (asset->format > 4 || !asset->width || !asset->height ||
+            asset->x >= 1024 || asset->y >= 512)
+            goto invalid;
 
-        unsigned bw = 16u << asset->format;
-        unsigned bh = 64u >> asset->format;
-        unsigned end_x = (unsigned)asset->x + asset->width;
-        unsigned end_y = (unsigned)asset->y + asset->height;
-        unsigned bytes = (unsigned)asset->width * asset->height * 2;
-        int columns = ((int)end_x - align_tile_start(asset->x, bw)) / (int)bw;
-        int rows = ((int)end_y - align_tile_start(asset->y, bh)) / (int)bh;
-        if (!asset->width || !asset->height || end_x > 1024 || end_y > 512 ||
-            columns <= 0 || rows <= 0 ||
-            asset->raw_offset < start || asset->tile_offset < start ||
+        unsigned raw_bytes = (unsigned)asset->width * asset->height * 2;
+        unsigned cooked_bytes;
+        if (asset->format >= 3) {
+            unsigned colors = asset->format == 3 ? 16 : 256;
+            if (asset->height != 1 || asset->width != colors || asset->x % 16)
+                goto invalid;
+            cooked_bytes = raw_bytes * 3;
+        } else {
+            int bw = 16 << asset->format, bh = 64 >> asset->format;
+            int end_x = asset->x + asset->width, end_y = asset->y + asset->height;
+            int columns = (end_x - align_tile_start(asset->x, bw)) / bw;
+            int rows = (end_y - align_tile_start(asset->y, bh)) / bh;
+            if (end_x > 1024 || end_y > 512 || columns <= 0 || rows <= 0)
+                goto invalid;
+            cooked_bytes = (unsigned)columns * (unsigned)rows * TILE_BYTES;
+        }
+        if (asset->raw_offset < start || asset->tile_offset < start ||
             asset->raw_offset > (unsigned)size || asset->tile_offset > (unsigned)size ||
-            bytes > (unsigned)size - asset->raw_offset ||
-            (unsigned)columns * (unsigned)rows * TILE_BYTES > (unsigned)size - asset->tile_offset)
+            raw_bytes > (unsigned)size - asset->raw_offset ||
+            cooked_bytes > (unsigned)size - asset->tile_offset)
             goto invalid;
     }
     asset_count = count;
@@ -126,7 +135,7 @@ bool herc_atlas_bind(uint32_t source, int x, int y, int width, int height, int f
 #ifdef HERC_SWAP_RB
         if (asset->format == 2) continue;
 #endif
-        if (asset->x != x || asset->y != y || asset->width != width || asset->height != height ||
+        if (asset->format >= 3 || asset->x != x || asset->y != y || asset->width != width || asset->height != height ||
             (format >= 0 && asset->format != (unsigned)format) || !atlas_matches(asset, source))
             continue;
         for (unsigned slot = 0; slot < ACTIVE_ASSETS; ++slot) {
@@ -162,5 +171,30 @@ bool herc_atlas_read_tile(int x, int y, int format, void *output) {
             return ok;
         }
     }
+    return false;
+}
+
+bool herc_atlas_read_palette(const uint16_t *row, int x, int y, int format, uint16_t *output) {
+#ifdef HERC_SWAP_RB
+    (void)row; (void)x; (void)y; (void)format; (void)output;
+#else
+    if (!atlas_open()) return false;
+    for (unsigned i = 0; i < asset_count; ++i) {
+        const AtlasAsset *asset = &assets[i];
+        if (asset->format != (unsigned)format + 3 || asset->x != x || asset->y != y)
+            continue;
+        uint16_t words[256] __attribute__((aligned(16)));
+        if (!atlas_read(asset->raw_offset, words, asset->width * 2)) continue;
+        unsigned color = 0;
+        while (color < asset->width && row[(x + color) & 1023] == words[color])
+            ++color;
+        if (color != asset->width) continue;
+        bool loaded = atlas_read(asset->tile_offset, output, asset->width * 6);
+#ifdef HERC_TEXTURE_TRACE
+        if (loaded) debugf("[ATLAS] palette %d %d format=%d\n", x, y, format);
+#endif
+        return loaded;
+    }
+#endif
     return false;
 }
