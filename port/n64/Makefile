@@ -104,8 +104,9 @@ $(BUILD_DIR)/src/%.o: $(SRC_DIR)/%.c
 	@echo "    [CC] $<"
 	$(N64_CC) $(N64_CFLAGS) -c $< -o $@
 
-$(BUILD_DIR)/psyq/libgpu.o: include/herc_native_mesh.h include/herc_texture_atlas.h
-$(BUILD_DIR)/src/texture_atlas.o: include/herc_texture_atlas.h
+$(BUILD_DIR)/psyq/libgpu.o: include/herc_native_mesh.h include/herc_texture_atlas.h include/herc_texture_store.h
+$(BUILD_DIR)/src/texture_atlas.o: include/herc_texture_atlas.h include/herc_texture_store.h
+$(BUILD_DIR)/src/texture_store.o: include/herc_texture_store.h
 
 $(BUILD_DIR)/psyq/%.o: $(PSYQ_DIR)/%.c
 	@mkdir -p $(dir $@)

@@ -258,6 +258,12 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - O empacotador inclui as três tabelas da paleta, normal, opaca e semitransparente. O runtime usa o conjunto pronto quando as palavras de origem coincidem exatamente. Paletas ausentes ou que mudaram continuam pelo caminho atual.
 - Nove localizações de paleta foram verificadas por CRC e pela separação do bit STP. A ROM no ares registrou 212 leituras de paleta e chegou à primeira fase. As capturas em 2500 e 3500 ficaram em posições de câmera diferentes das da referência, portanto não constituem comparação visual equivalente.
 
+### F6g – Armazenamento de compatibilidade sob demanda
+
+- A reserva fixa de 1 MiB de `s_vram` foi removida. Regiões que ainda recebem uploads e leituras legadas usam blocos sob demanda. Regiões zeradas dispensam alocação, e um apagamento integral devolve os blocos.
+- Na primeira fase, o pico foi de 351 blocos, com 718.848 bytes de dados. No carregamento do ov1, o heap livre passou de 841.000 para 1.168.128 bytes, diferença de 327.128 bytes. Os quadros 2500 e 3500 ficaram iguais à referência fora do contador.
+- O teste dirigido comparou duas mil operações com o modelo linear, incluindo sobreposição, coordenadas que cruzam as bordas e transferência com a memória do jogo. As operações de compatibilidade ainda precisam ser eliminadas para concluir a migração da VRAM.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

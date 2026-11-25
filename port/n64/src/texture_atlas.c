@@ -1,4 +1,5 @@
 #include "herc_texture_atlas.h"
+#include "herc_texture_store.h"
 #include "n64_rt.h"
 
 enum { MAX_ASSETS = 64, ACTIVE_ASSETS = 4, TILE_BYTES = 2048 };
@@ -84,7 +85,7 @@ invalid:
 }
 
 /* Raw readers use the original upload only when they touch an atlas region. */
-void herc_atlas_prepare_shadow(uint16_t *shadow, int x, int y, int width, int height, bool write) {
+void herc_atlas_prepare_shadow(int x, int y, int width, int height, bool write) {
     if (width <= 0 || height <= 0) return;
     bool wraps = x < 0 || y < 0 || width > 1024 - x || height > 512 - y;
     for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
@@ -99,11 +100,11 @@ void herc_atlas_prepare_shadow(uint16_t *shadow, int x, int y, int width, int he
                         x + width >= right && y + height >= bottom;
         if (!active[i].materialized && !replaced) {
             int row_bytes = asset->width * 2;
+            uint16_t words[1024] __attribute__((aligned(16)));
             for (unsigned row = 0; row < asset->height; ++row) {
-                uint16_t *destination = shadow + (asset->y + row) * 1024 + asset->x;
-                bool loaded = atlas_read(asset->raw_offset + row * row_bytes, destination, row_bytes);
+                bool loaded = atlas_read(asset->raw_offset + row * row_bytes, words, row_bytes);
                 assertf(loaded, "texture atlas: failed to recover an active upload");
-                (void)loaded;
+                if (loaded) herc_texture_write_span(asset->x, asset->y + row, asset->width, words);
             }
             active[i].materialized = true;
 #ifdef HERC_TEXTURE_TRACE
@@ -186,7 +187,7 @@ bool herc_atlas_read_palette(const uint16_t *row, int x, int y, int format, uint
         uint16_t words[256] __attribute__((aligned(16)));
         if (!atlas_read(asset->raw_offset, words, asset->width * 2)) continue;
         unsigned color = 0;
-        while (color < asset->width && row[(x + color) & 1023] == words[color])
+        while (color < asset->width && row[color] == words[color])
             ++color;
         if (color != asset->width) continue;
         bool loaded = atlas_read(asset->tile_offset, output, asset->width * 6);
