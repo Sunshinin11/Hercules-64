@@ -63,7 +63,9 @@ static void cd_pack_init(void) {
 
     if (raw_hdr[0] != 0x4344504bu || raw_hdr[1] != 1 || raw_hdr[4] == 0 ||
         raw_hdr[4] > 16 || raw_hdr[5] == 0 || raw_hdr[5] > 1350 ||
-        raw_hdr[3] > raw_hdr[4] * raw_hdr[5]) {
+        raw_hdr[3] > raw_hdr[4] * raw_hdr[5] ||
+        raw_hdr[3] <= raw_hdr[4] * (raw_hdr[5] - 1) ||
+        raw_hdr[2] > UINT32_MAX - raw_hdr[3]) {
         HERR("[CD] invalid data archive index\n");
         fclose(f_idx);
         return;
@@ -77,14 +79,25 @@ static void cd_pack_init(void) {
     HLOG("[LIBCD] Loaded cd_index: base_lba=%lu, total_sectors=%lu, chunks=%lu\n",
            (unsigned long)s_cd_base_lba, (unsigned long)s_cd_total_sectors, (unsigned long)s_cd_chunk_count);
 
+    int pack_size = dfs_rom_size("/cd_pack.bin");
+    if (pack_size <= 0) {
+        fclose(f_idx);
+        return;
+    }
+    uint32_t previous_end = 0;
     for (uint32_t i = 0; i < s_cd_chunk_count; i++) {
         CdChunkInfo *entry = &s_chunks[i];
+        uint32_t remaining = s_cd_total_sectors - i * s_cd_chunk_sectors;
+        uint32_t sectors = remaining < s_cd_chunk_sectors ? remaining : s_cd_chunk_sectors;
         if (fread(entry, sizeof(*entry), 1, f_idx) != 1 || !entry->comp_size ||
-            !entry->uncomp_size || entry->uncomp_size > s_cd_chunk_sectors * 2048) {
+            entry->uncomp_size != sectors * 2048 ||
+            entry->comp_offset < previous_end || entry->comp_offset > (uint32_t)pack_size ||
+            entry->comp_size > (uint32_t)pack_size - entry->comp_offset) {
             HERR("[CD] invalid data archive chunk %lu\n", (unsigned long)i);
             fclose(f_idx);
             return;
         }
+        previous_end = entry->comp_offset + entry->comp_size;
     }
     fclose(f_idx);
 
@@ -146,6 +159,7 @@ static uint32_t cd_read_range(uint32_t lba, uint32_t guest_buf, uint32_t remaini
         int buf_sz = sizeof(s_chunk_cache);
 
         uint32_t t0 = TICKS_READ();
+        s_cached_chunk_idx = -1;
         bool ok = asset_loadf_into(s_cd_pack_file, &comp_sz, s_chunk_cache, &buf_sz);
         uint32_t t1 = TICKS_READ();
         uint32_t decomp_us = TICKS_TO_US(t1 - t0);
@@ -375,6 +389,7 @@ void herc_CdRead(CPUState* cpu) {
         return;
     }
 
+    n64_record_cart_executable(lba, buf, transferred * 2048);
     uint32_t t_end = TICKS_READ();
     uint32_t total_us = TICKS_TO_US(t_end - t_start);
     uint32_t new_chunks = s_total_chunks_decompressed - start_chunks;

@@ -42,11 +42,46 @@ static DispatchSlot s_dispatch_cache[DISPATCH_CACHE_SLOTS];
 
 static bool s_engine_region_dirty = false;
 static bool s_overlay_region_dirty = false;
+static struct {
+    uint32_t engine, source, size;
+} s_cart_executable;
+static uint32_t s_cart_engine;
+
+void n64_record_cart_executable(uint32_t lba, uint32_t dst, uint32_t bytes) {
+    uint32_t engine;
+    switch (lba) {
+        case 88: engine = 3; break;   /* EX/TITLE */
+        case 230: engine = 1; break;  /* EX/ENGINE1 */
+        case 352: engine = 2; break;  /* EX/ENGINE3 */
+        default: return;
+    }
+    s_cart_executable.engine = 0;
+    if (bytes <= 2048 || n64_mem_read_u32(dst) != 0x582D5350u ||
+        n64_mem_read_u32(dst + 4) != 0x45584520u || n64_mem_read_u32(dst + 24) != 0x80038350u)
+        return;
+    uint32_t size = n64_mem_read_u32(dst + 28);
+    if (!size || size > bytes - 2048) return;
+    s_cart_executable.engine = engine;
+    s_cart_executable.source = dst + 2048;
+    s_cart_executable.size = size;
+}
+
+void n64_record_executable_relocation(uint32_t dst, uint32_t src, uint32_t bytes) {
+    if (dst == 0x80038350u && s_cart_executable.engine &&
+        src == s_cart_executable.source && bytes == s_cart_executable.size) {
+        s_cart_engine = s_cart_executable.engine;
+        s_cart_executable.engine = 0;
+    }
+}
 
 void n64_notify_mem_write(uint32_t dst, uint32_t len) {
     uint32_t end = dst + len;
+    if (s_cart_executable.engine && dst < s_cart_executable.source + s_cart_executable.size &&
+        end > s_cart_executable.source - 2048)
+        s_cart_executable.engine = 0;
     /* Engine region: 0x80038350 .. 0x80080000 */
     if (dst < 0x80080000u && end > 0x80038350u) {
+        if (dst < 0x80038360u) s_cart_engine = 0;
         s_engine_region_dirty = true;
     }
     if (dst < 0x80084000u && end > HERC_ENGINE3_LEVEL_BASE) {
@@ -56,13 +91,21 @@ void n64_notify_mem_write(uint32_t dst, uint32_t len) {
 
 void n64_check_dirty_images(uint32_t pc) {
     if (s_engine_region_dirty && pc >= 0x80038350u && pc < 0x80080000u) {
+        const ImageSignature *matched = NULL;
+        for (unsigned i = 0; i < NUM_ENGINE_SIGNATURES && s_cart_engine; i++) {
+            if (k_engine_signatures[i].engine_id == s_cart_engine) {
+                matched = &k_engine_signatures[i];
+                HERR("[IMG] %s identificado pelo arquivo do cartucho\n", matched->name);
+                break;
+            }
+        }
+        s_cart_engine = 0;
         uint32_t base = 0x80038350u;
         uint32_t w0 = n64_mem_read_u32(base + 0);
         uint32_t w1 = n64_mem_read_u32(base + 4);
         uint32_t w2 = n64_mem_read_u32(base + 8);
         uint32_t w3 = n64_mem_read_u32(base + 12);
-        const ImageSignature* matched = NULL;
-        for (int i = 0; i < NUM_ENGINE_SIGNATURES; i++) {
+        for (int i = 0; !matched && i < NUM_ENGINE_SIGNATURES; i++) {
             const ImageSignature* sig = &k_engine_signatures[i];
             if (sig->word0 == w0 && sig->word2 == w2 && sig->word3 == w3) {
                 uint32_t mid_w = n64_mem_read_u32(base + sig->mid_offset);

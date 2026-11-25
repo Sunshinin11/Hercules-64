@@ -9,6 +9,7 @@ and produces:
   - port/n64/filesystem/cd_pack.bin
 """
 
+import argparse
 import os
 import sys
 import struct
@@ -77,17 +78,22 @@ def parse_iso(f):
     return sorted(list(walk(root_lba, root_size)), key=lambda x: x[1])
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--disc", type=Path, default=DISC_BIN)
+    parser.add_argument("--output", type=Path, default=FS_DIR)
+    parser.add_argument("--window", type=int, choices=(4, 8, 16, 32), default=32)
+    args = parser.parse_args()
     print("=" * 60)
     print("Hercules N64 Disc Pack Generator")
     print("=" * 60)
     
-    if not DISC_BIN.exists():
-        sys.exit(f"Error: Disc image not found at {DISC_BIN}")
+    if not args.disc.is_file():
+        sys.exit(f"Error: Disc image not found at {args.disc}")
     if not MKASSET_BIN.exists():
         sys.exit(f"Error: mkasset tool not found at {MKASSET_BIN}")
 
-    FS_DIR.mkdir(parents=True, exist_ok=True)
-    f = open(DISC_BIN, "rb")
+    args.output.mkdir(parents=True, exist_ok=True)
+    f = args.disc.open("rb")
 
     all_files = parse_iso(f)
     print(f"Total ISO entries found: {len(all_files)}")
@@ -165,7 +171,7 @@ def main():
                 batch_files.append(c_file)
 
             # Compress batch with mkasset -c 1
-            cmd = [str(MKASSET_BIN), "-c", "1", "-o", "."] + [bf.name for bf in batch_files]
+            cmd = [str(MKASSET_BIN), "-c", "1", "--window", str(args.window), "-o", "."] + [bf.name for bf in batch_files]
             res = subprocess.run(cmd, cwd=str(tmp_path), capture_output=True)
             if res.returncode != 0:
                 sys.exit(f"mkasset failed on batch {b_start}..{b_end}: {res.stderr.decode()}")
@@ -197,7 +203,7 @@ def main():
     print(f"Compression ratio: {ratio:.1f}% of original size")
 
     # Write cd_pack.bin
-    cd_pack_path = FS_DIR / "cd_pack.bin"
+    cd_pack_path = args.output / "cd_pack.bin"
     cd_pack_path.write_bytes(pack_data)
     print(f"\nWrote pack -> {cd_pack_path}")
 
@@ -241,7 +247,7 @@ def main():
         sec_cnt = (size + SECTOR_SIZE - 1) // SECTOR_SIZE
         file_table.extend(struct.pack(">IIII", lba, sec_cnt, size, lba - min_lba))
 
-    cd_index_path = FS_DIR / "cd_index.bin"
+    cd_index_path = args.output / "cd_index.bin"
     with open(cd_index_path, "wb") as idx_f:
         idx_f.write(idx_header)
         idx_f.write(chunk_table)

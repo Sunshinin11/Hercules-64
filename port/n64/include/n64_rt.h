@@ -69,6 +69,8 @@ void call_by_address(CPUState* cpu, uint32_t addr);
 
 /* Image switching: memory writes and signature checks */
 void n64_notify_mem_write(uint32_t dst, uint32_t len);
+void n64_record_cart_executable(uint32_t lba, uint32_t dst, uint32_t bytes);
+void n64_record_executable_relocation(uint32_t dst, uint32_t src, uint32_t bytes);
 void n64_check_dirty_images(uint32_t pc);
 
 /* Copy disc data in host byte order to guest RAM with word-native swapping */
