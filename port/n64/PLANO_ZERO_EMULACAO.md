@@ -228,6 +228,12 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - No ares, a ROM de rastreio carregou título, engine1 e ov1. Os quadros 2500 e 3500 coincidiram com a referência fora do contador de FPS. Um bloco RGBA16 dos dados capturados no boot foi convertido e verificado byte a byte (`88fa1213`). A rota também registrou cargas durante o menu de pausa da fase.
 - A captura e o conversor preparam os dados. O jogo ainda usa `s_vram` e os caches atuais. A próxima etapa precisa mapear os blocos consumidos por cena e ligar os dados convertidos ao renderizador.
 
+### F6b – Requisições de textura verificadas
+
+- Some `-DHERC_TEXTURE_READS=1` a `-DHERC_TEXTURE_TRACE=1 -DHERC_TEXTURE_PAYLOADS=1`. O log registra os blocos e as paletas decodificados pelo runtime, o índice da última operação de imagem e o CRC dos bytes enviados ao RDP.
+- Extraia o manifesto com `--payload-dir` e execute `python tools/build_texture_atlas.py MANIFESTO PASTA ATLAS --pack`. O empacotador reproduz cargas, cópias e limpezas, verifica cada requisição contra o CRC do runtime e grava `tiles.bin` e `index.json`. Blocos iguais compartilham o mesmo offset.
+- A captura inicial no ares validou 80 requisições reais de blocos e produziu um conjunto de 110.592 bytes. Os testes dirigidos verificaram a deduplicação, as paletas e a rejeição de CRC divergente. Falta capturar todas as cenas e vincular o atlas ao runtime.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

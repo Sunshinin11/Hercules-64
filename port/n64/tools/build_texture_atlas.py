@@ -97,13 +97,41 @@ class Capture:
         return struct.pack(f">{len(words) * 3}H", *rgba, *opaque, *translucent)
 
 
+def pack_requests(events, requests, directory):
+    if not requests:
+        raise ValueError("no texture requests in capture")
+    image = Capture()
+    pool, index = bytearray(), []
+    offsets = {}
+    applied = 0
+    for request in requests:
+        epoch = request["epoch"]
+        if not applied <= epoch <= len(events):
+            raise ValueError(f"request epoch {epoch} out of order or outside capture")
+        for event in events[applied:epoch]:
+            image.apply(event, directory)
+        applied = epoch
+        kind, key = request["kind"], request["key"]
+        data = bytes(image.tile(*key) if kind == "tile" else image.palette(*key))
+        checksum = f"{zlib.crc32(data):08x}"
+        if checksum != request["crc32"]:
+            raise ValueError(f"frame {request['frame']} {kind} {key}: "
+                             f"runtime CRC {request['crc32']}, offline CRC {checksum}")
+        if data not in offsets:
+            offsets[data] = len(pool)
+            pool.extend(data)
+        index.append({**request, "offset": offsets[data], "size": len(data)})
+    return pool, index
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("payload_dir", type=Path)
     parser.add_argument("output", type=Path)
-    parser.add_argument("--after", type=int, required=True, help="zero-based event index")
+    parser.add_argument("--after", type=int, help="zero-based event index")
     choice = parser.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--pack", action="store_true", help="verify requests and write a deduplicated atlas")
     choice.add_argument("--tile", nargs=4, metavar=("PAGE", "FORMAT", "U", "V"),
                         type=lambda value: int(value, 0))
     choice.add_argument("--palette", nargs=2, metavar=("CLUT", "FORMAT"),
@@ -112,8 +140,18 @@ def main():
     try:
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
         events = manifest["events"]
-        if manifest["version"] != 1 or not 0 <= args.after < len(events):
-            raise ValueError("unsupported manifest or event out of range")
+        if manifest["version"] != 1:
+            raise ValueError("unsupported manifest version")
+        if args.pack:
+            data, requests = pack_requests(events, manifest.get("requests", []), args.payload_dir)
+            args.output.mkdir(parents=True, exist_ok=True)
+            (args.output / "tiles.bin").write_bytes(data)
+            (args.output / "index.json").write_text(
+                json.dumps({"version": 1, "requests": requests}, indent=2) + "\n", encoding="utf-8")
+            print(f"{len(requests)} verified requests, {len(data)} bytes")
+            return
+        if args.after is None or not 0 <= args.after < len(events):
+            raise ValueError("specify a valid --after event for a single tile or palette")
         image = Capture()
         for event in events[:args.after + 1]:
             image.apply(event, args.payload_dir)

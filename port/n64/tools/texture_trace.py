@@ -14,6 +14,20 @@ TRACE = re.compile(r"\[TEXTRACE\]\s+(\d+)\s+([a-z]+)\s+([^\r\n]*)")
 PAYLOAD = re.compile(r"\[TEXDATA\]\s+([0-9a-f]+)")
 
 
+READY = re.compile(r"\[TEXREADY\]\s+(\d+)\s+(\d+)\s+(tile|palette)\s+([^\r\n]*)")
+
+
+def read_requests(text):
+    for match in READY.finditer(text):
+        frame, epoch, kind, data = match.groups()
+        *key, crc = data.split()
+        key = list(map(int, key))
+        if len(key) != (4 if kind == "tile" else 2):
+            raise ValueError(f"invalid {kind} at frame {frame}")
+        yield {"frame": int(frame), "epoch": int(epoch), "kind": kind,
+               "key": key, "crc32": f"{int(crc, 16):08x}"}
+
+
 def rectangle(fields):
     return dict(zip(("x", "y", "width", "height"), map(int, fields), strict=True))
 
@@ -72,11 +86,13 @@ def main():
     parser.add_argument("--payload-dir", type=Path)
     args = parser.parse_args()
     try:
-        events = extract(args.log.read_text(errors="replace"), args.payload_dir)
+        text = args.log.read_text(errors="replace")
+        events = extract(text, args.payload_dir)
+        requests = list(read_requests(text))
     except (ValueError, IndexError) as error:
         parser.error(str(error))
     counts = dict(sorted(Counter(event["operation"] for event in events).items()))
-    manifest = {"version": 1, "counts": counts, "events": events}
+    manifest = {"version": 1, "counts": counts, "events": events, "requests": requests}
     args.manifest.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(counts, sort_keys=True))
 

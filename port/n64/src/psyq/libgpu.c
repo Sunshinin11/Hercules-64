@@ -153,6 +153,80 @@ static bool s_prims_since_present = false;
 static bool s_rdpq_attached = false;
 static uint32_t s_frame_counter = 0;
 
+#ifdef HERC_TEXTURE_TRACE
+static uint32_t s_texture_trace_epoch;
+
+static uint32_t texture_trace_byte(uint32_t crc, uint8_t byte) {
+    crc ^= byte;
+    for (unsigned bit = 0; bit < 8; ++bit)
+        crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    return crc;
+}
+
+#ifdef HERC_TEXTURE_READS
+static uint32_t texture_trace_buffer(uint32_t crc, const void *bytes, size_t length) {
+    const uint8_t *p = bytes;
+    while (length--) crc = texture_trace_byte(crc, *p++);
+    return crc;
+}
+#endif
+/* Hash the uploaded words high byte first, independent of host endianness. */
+static uint32_t texture_upload_crc(uint32_t address, int width, int height) {
+    uint32_t crc = UINT32_MAX;
+    for (int row = 0; row < height; ++row) {
+        for (int column = 0; column < width; ++column) {
+            uint16_t word = n64_mem_read_u16(address);
+            address += 2;
+            crc = texture_trace_byte(crc, word >> 8);
+            crc = texture_trace_byte(crc, word);
+        }
+    }
+    return ~crc;
+}
+
+#ifdef HERC_TEXTURE_PAYLOADS
+/* Emit complete words in short records, so a damaged log is detectable. */
+static void trace_texture_payload(uint32_t address, int width, int height) {
+    static const char digits[] = "0123456789abcdef";
+    char line[257];
+    char *out = line;
+    unsigned words = 0;
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            uint16_t word = n64_mem_read_u16(address);
+            address += 2;
+            *out++ = digits[word >> 12];
+            *out++ = digits[(word >> 8) & 15];
+            *out++ = digits[(word >> 4) & 15];
+            *out++ = digits[word & 15];
+            if (++words == 64) {
+                *out = '\0';
+                debugf("[TEXDATA] %s\n", line);
+                out = line;
+                words = 0;
+            }
+        }
+    }
+    if (words) {
+        *out = '\0';
+        debugf("[TEXDATA] %s\n", line);
+    }
+}
+#endif
+static void trace_texture_upload(const char *operation, uint32_t address,
+                                 int x, int y, int width, int height, int format) {
+    if (width <= 0 || height <= 0) return;
+    ++s_texture_trace_epoch;
+    debugf("[TEXTRACE] %lu %s %08lx %d %d %d %d %d %08lx\n",
+           (unsigned long)s_frame_counter, operation, (unsigned long)address,
+           x, y, width, height, format, (unsigned long)texture_upload_crc(address, width, height));
+#ifdef HERC_TEXTURE_PAYLOADS
+    trace_texture_payload(address, width, height);
+#endif
+}
+#endif
+
+
 /* Primitive histogram */
 static struct {
     uint32_t poly_f3;
@@ -620,6 +694,14 @@ static PalEntry* pal_cache_get(uint16_t clut, int format) {
     data_cache_hit_writeback(p->tlut, n * 2);
     data_cache_hit_writeback(p->opq, n * 2);
     data_cache_hit_writeback(p->stp, n * 2);
+#if defined(HERC_TEXTURE_TRACE) && defined(HERC_TEXTURE_READS)
+    uint32_t trace_crc = texture_trace_buffer(UINT32_MAX, p->tlut, n * 2);
+    trace_crc = texture_trace_buffer(trace_crc, p->opq, n * 2);
+    trace_crc = texture_trace_buffer(trace_crc, p->stp, n * 2);
+    debugf("[TEXREADY] %lu %lu palette %u %d %08lx\n",
+           (unsigned long)s_frame_counter, (unsigned long)s_texture_trace_epoch, clut, format,
+           (unsigned long)~trace_crc);
+#endif
 #ifdef HERC_PROF
     pf_conv_t += (uint64_t)timer_ticks() - pf_t0;
 #endif
@@ -715,6 +797,12 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
 
     /* O RDP le a RAM direto: descarregar o cache de dados da CPU */
     data_cache_hit_writeback(e->data, 2048);
+#if defined(HERC_TEXTURE_TRACE) && defined(HERC_TEXTURE_READS)
+    uint32_t trace_crc = ~texture_trace_buffer(UINT32_MAX, e->data, 2048);
+    debugf("[TEXREADY] %lu %lu tile %u %u %u %u %08lx\n",
+           (unsigned long)s_frame_counter, (unsigned long)s_texture_trace_epoch,
+           tpage & 31u, format, bu, bv, (unsigned long)trace_crc);
+#endif
 #ifdef HERC_PROF
     { uint64_t d = (uint64_t)timer_ticks() - pf_t0; pf_conv_t += d; int fi = format > 2 ? 2 : format; pf_fmt_t[fi] += d; pf_fmt_px[fi] += 64u * gh; pf_fmt_n[fi]++; }
 #endif
@@ -1648,64 +1736,6 @@ void herc_DrawSync(CPUState* cpu) {
     cpu->gpr[2] = 0;
 }
 
-#ifdef HERC_TEXTURE_TRACE
-/* Hash the uploaded words high byte first, independent of host endianness. */
-static uint32_t texture_upload_crc(uint32_t address, int width, int height) {
-    uint32_t crc = UINT32_MAX;
-    for (int row = 0; row < height; ++row) {
-        for (int column = 0; column < width; ++column) {
-            uint16_t word = n64_mem_read_u16(address);
-            address += 2;
-            for (int shift = 8; shift >= 0; shift -= 8) {
-                crc ^= (word >> shift) & 255u;
-                for (int bit = 0; bit < 8; ++bit)
-                    crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
-            }
-        }
-    }
-    return ~crc;
-}
-
-#ifdef HERC_TEXTURE_PAYLOADS
-/* Emit complete words in short records, so a damaged log is detectable. */
-static void trace_texture_payload(uint32_t address, int width, int height) {
-    static const char digits[] = "0123456789abcdef";
-    char line[257];
-    char *out = line;
-    unsigned words = 0;
-    for (int y = 0; y < height; ++y) {
-        for (int x = 0; x < width; ++x) {
-            uint16_t word = n64_mem_read_u16(address);
-            address += 2;
-            *out++ = digits[word >> 12];
-            *out++ = digits[(word >> 8) & 15];
-            *out++ = digits[(word >> 4) & 15];
-            *out++ = digits[word & 15];
-            if (++words == 64) {
-                *out = '\0';
-                debugf("[TEXDATA] %s\n", line);
-                out = line;
-                words = 0;
-            }
-        }
-    }
-    if (words) {
-        *out = '\0';
-        debugf("[TEXDATA] %s\n", line);
-    }
-}
-#endif
-static void trace_texture_upload(const char *operation, uint32_t address,
-                                 int x, int y, int width, int height, int format) {
-    if (width <= 0 || height <= 0) return;
-    debugf("[TEXTRACE] %lu %s %08lx %d %d %d %d %d %08lx\n",
-           (unsigned long)s_frame_counter, operation, (unsigned long)address,
-           x, y, width, height, format, (unsigned long)texture_upload_crc(address, width, height));
-#ifdef HERC_TEXTURE_PAYLOADS
-    trace_texture_payload(address, width, height);
-#endif
-}
-#endif
 void herc_LoadImage(CPUState* cpu) {
     uint32_t rect_ptr = cpu->gpr[4];
     uint32_t p_data = cpu->gpr[5];
@@ -1748,6 +1778,7 @@ void herc_StoreImage(CPUState* cpu) {
         HLOG("[PSYQ] StoreImage(RECT=[x=%d, y=%d, w=%d, h=%d])\n", rx, ry, rw, rh);
 
 #ifdef HERC_TEXTURE_TRACE
+        ++s_texture_trace_epoch;
         debugf("[TEXTRACE] %lu store %08lx %d %d %d %d\n", (unsigned long)s_frame_counter, (unsigned long)p_data, rx, ry, rw, rh);
 #endif
         for (int y = 0; y < rh; y++) {
@@ -1765,6 +1796,7 @@ void herc_StoreImage(CPUState* cpu) {
 static void move_image(int16_t rx, int16_t ry, int16_t rw, int16_t rh, int16_t dst_x, int16_t dst_y) {
     HLOG("[PSYQ] MoveImage(from=[%d,%d,%d,%d] to=[%d,%d])\n", rx, ry, rw, rh, dst_x, dst_y);
 #ifdef HERC_TEXTURE_TRACE
+    ++s_texture_trace_epoch;
     debugf("[TEXTRACE] %lu move %d %d %d %d %d %d\n", (unsigned long)s_frame_counter, rx, ry, rw, rh, dst_x, dst_y);
 #endif
     bool reverse = dst_y > ry || (dst_y == ry && dst_x > rx);
@@ -1796,7 +1828,11 @@ void herc_MoveImage(CPUState* cpu) {
 static void do_clear_image(int16_t x, int16_t y, int16_t w, int16_t h, uint8_t r, uint8_t g, uint8_t b) {
     uint16_t c15 = ((b >> 3) << 10) | ((g >> 3) << 5) | (r >> 3);
 #ifdef HERC_TEXTURE_TRACE
-    if (w > 0 && h > 0) debugf("[TEXTRACE] %lu clear %d %d %d %d %04x\n", (unsigned long)s_frame_counter, x, y, w, h, c15);
+    if (w > 0 && h > 0) {
+        ++s_texture_trace_epoch;
+        debugf("[TEXTRACE] %lu clear %d %d %d %d %04x\n",
+               (unsigned long)s_frame_counter, x, y, w, h, c15);
+    }
 #endif
     for (int j = 0; j < h; j++) {
         int vy = (y + j) & 511;
