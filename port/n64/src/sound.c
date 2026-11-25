@@ -190,12 +190,19 @@ bool herc_xa_play(uint32_t lba, unsigned channel) {
     snprintf(path, sizeof(path), "rom:/xa/%08lx.wav64", (unsigned long)id);
     if (dfs_rom_size(path + 4) <= 0) return false;
     sound_init();
+    static bool opus_registered;
+    if (!opus_registered) {
+        wav64_init_compression(3);
+        opus_registered = true;
+    }
     wav64_open(&xa_voice, path);
+    mixer_ch_set_limits(XA_CHANNEL, xa_voice.wave.bits, xa_voice.wave.frequency, 0);
     xa_open = true;
     wav64_play(&xa_voice, XA_CHANNEL);
     mixer_ch_set_vol(XA_CHANNEL, sound_volume(master_left), sound_volume(master_right));
 #ifdef HERC_SOUND_AUDIT
-    debugf("[XA] play %s LBA=%lu channel=%u\n", path, (unsigned long)lba, channel);
+    debugf("[XA] play %s LBA=%lu channel=%u rate=%d length=%d\n", path,
+           (unsigned long)lba, channel, (int)xa_voice.wave.frequency, (int)xa_voice.wave.len);
 #endif
     return true;
 }

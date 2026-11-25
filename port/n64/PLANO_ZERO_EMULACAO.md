@@ -304,6 +304,8 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Os conversores usam o disco local e escrevem em `filesystem`: `tools/build_movies.py`, `tools/build_sound_banks.py`, `tools/build_music.py` e `tools/build_xa.py`. A mídia gerada fica fora do Git. O build rastreia as opções usadas pelos objetos e as atualizações nos diretórios de mídia.
 - Ainda faltam comparar as envoltórias e os pontos de loop com o original, conferir retomada de música após pausa e exercitar todas as chamadas de efeitos e falas no jogo.
 
+- O roteiro reproduziu a falha na primeira fala de jogo. As faixas comprimidas exigiam registrar o decodificador Opus e configurar o canal do mixer para a frequência do WAV64, 48 kHz nesse caso. Com ambos os ajustes o ares iniciou a faixa XA do LBA 150152 e passou do quadro 4200, depois do ponto que gerava a exceção. A ROM sem instrumentação tem 66.060.288 bytes.
+
 ### F5c (6) – Faixas do cenário
 
 - O produtor 8003D35C escolhe entre SPRT e FT4 a partir dos atributos das faixas. O caminho nativo mantém a ordem nas duas listas de desenho, as coordenadas e o avanço do buffer necessários ao código restante.
