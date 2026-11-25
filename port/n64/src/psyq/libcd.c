@@ -60,6 +60,14 @@ static void cd_pack_init(void) {
         return;
     }
 
+    if (raw_hdr[0] != 0x4344504bu || raw_hdr[1] != 1 || raw_hdr[4] == 0 ||
+        raw_hdr[4] > 16 || raw_hdr[5] == 0 || raw_hdr[5] > 1350 ||
+        raw_hdr[3] > raw_hdr[4] * raw_hdr[5]) {
+        HERR("[CD] invalid data archive index\n");
+        fclose(f_idx);
+        return;
+    }
+
     s_cd_base_lba = raw_hdr[2];
     s_cd_total_sectors = raw_hdr[3];
     s_cd_chunk_sectors = raw_hdr[4];
@@ -68,20 +76,14 @@ static void cd_pack_init(void) {
     HLOG("[LIBCD] Loaded cd_index: base_lba=%lu, total_sectors=%lu, chunks=%lu\n",
            (unsigned long)s_cd_base_lba, (unsigned long)s_cd_total_sectors, (unsigned long)s_cd_chunk_count);
 
-    if (s_cd_chunk_count > 1350) {
-        HLOG("WARNING: chunk_count %lu > 1350\n", (unsigned long)s_cd_chunk_count);
-        s_cd_chunk_count = 1350;
-    }
-
     for (uint32_t i = 0; i < s_cd_chunk_count; i++) {
-        uint32_t comp_off;
-        uint16_t comp_sz, uncomp_sz;
-        fread(&comp_off, 4, 1, f_idx);
-        fread(&comp_sz, 2, 1, f_idx);
-        fread(&uncomp_sz, 2, 1, f_idx);
-        s_chunks[i].comp_offset = comp_off;
-        s_chunks[i].comp_size = comp_sz;
-        s_chunks[i].uncomp_size = uncomp_sz;
+        CdChunkInfo *entry = &s_chunks[i];
+        if (fread(entry, sizeof(*entry), 1, f_idx) != 1 || !entry->comp_size ||
+            !entry->uncomp_size || entry->uncomp_size > s_cd_chunk_sectors * 2048) {
+            HERR("[CD] invalid data archive chunk %lu\n", (unsigned long)i);
+            fclose(f_idx);
+            return;
+        }
     }
     fclose(f_idx);
 
@@ -96,7 +98,7 @@ static void cd_pack_init(void) {
     HLOG("[LIBCD] CD pack subsystem initialized successfully\n");
 }
 
-static bool cd_read_sector(uint32_t lba, uint32_t guest_buf) {
+static uint32_t cd_read_range(uint32_t lba, uint32_t guest_buf, uint32_t remaining) {
     if (lba < s_cd_base_lba || lba >= (s_cd_base_lba + s_cd_total_sectors)) {
         static uint32_t s_last_skipped_movie_lba = 0;
         static uint32_t s_last_skipped_xa_lba = 0;
@@ -117,7 +119,7 @@ static bool cd_read_sector(uint32_t lba, uint32_t guest_buf) {
         n64_copy_guest_disk_data(guest_buf, s_zero, 2048);
         uint32_t tc1 = TICKS_READ();
         s_total_copy_time_us += TICKS_TO_US(tc1 - tc0);
-        return true;
+        return 1;
     }
 
     uint32_t sec_offset = lba - s_cd_base_lba;
@@ -126,16 +128,16 @@ static bool cd_read_sector(uint32_t lba, uint32_t guest_buf) {
 
     if (chunk_idx >= s_cd_chunk_count) {
         HLOG("ERROR: chunk_idx %lu out of range!\n", (unsigned long)chunk_idx);
-        return false;
+        return 0;
     }
 
     if (s_cached_chunk_idx != (int)chunk_idx) {
         if (!s_cd_pack_file) {
             HLOG("ERROR: s_cd_pack_file is NULL!\n");
-            return false;
+            return 0;
         }
         uint32_t ts0 = TICKS_READ();
-        fseek(s_cd_pack_file, s_chunks[chunk_idx].comp_offset, SEEK_SET);
+        if (fseek(s_cd_pack_file, s_chunks[chunk_idx].comp_offset, SEEK_SET) != 0) return 0;
         uint32_t ts1 = TICKS_READ();
         s_total_seek_time_us += TICKS_TO_US(ts1 - ts0);
 
@@ -150,10 +152,10 @@ static bool cd_read_sector(uint32_t lba, uint32_t guest_buf) {
         s_total_decomp_bytes += s_chunks[chunk_idx].uncomp_size;
         s_total_chunks_decompressed++;
 
-        if (!ok) {
+        if (!ok || comp_sz != s_chunks[chunk_idx].uncomp_size) {
             HLOG("ERROR: asset_loadf_into failed for chunk %lu (comp_sz=%d)!\n",
                    (unsigned long)chunk_idx, comp_sz);
-            return false;
+            return 0;
         }
         s_cached_chunk_idx = (int)chunk_idx;
 #if CD_VERBOSE_LOGS
@@ -163,12 +165,16 @@ static bool cd_read_sector(uint32_t lba, uint32_t guest_buf) {
 #endif
     }
 
+    uint32_t chunk_sectors = s_chunks[chunk_idx].uncomp_size / 2048;
+    if (in_chunk_sec >= chunk_sectors) return 0;
+    uint32_t available = chunk_sectors - in_chunk_sec;
+    uint32_t count = remaining < available ? remaining : available;
     const uint8_t* src = s_chunk_cache + (in_chunk_sec * 2048);
     uint32_t tc0 = TICKS_READ();
-    n64_copy_guest_disk_data(guest_buf, src, 2048);
+    n64_copy_guest_disk_data(guest_buf, src, count * 2048);
     uint32_t tc1 = TICKS_READ();
     s_total_copy_time_us += TICKS_TO_US(tc1 - tc0);
-    return true;
+    return count;
 }
 
 void herc_CdInit(CPUState* cpu) {
@@ -376,16 +382,23 @@ void herc_CdRead(CPUState* cpu) {
     uint32_t start_seek_us = s_total_seek_time_us;
 
     uint32_t lba = s_current_seek_lba;
-    uint32_t dst = buf;
-    for (uint32_t i = 0; i < sectors; i++) {
-        cd_read_sector(lba + i, dst);
-        dst += 2048;
+    uint32_t transferred = 0;
+    if (s_cd_initialized) {
+        while (transferred < sectors) {
+            uint32_t count = cd_read_range(lba + transferred, buf + transferred * 2048, sectors - transferred);
+            if (!count) break;
+            transferred += count;
+        }
     }
-    s_current_read_lba = lba + sectors;
+    s_current_read_lba = lba + transferred;
     s_current_seek_lba = s_current_read_lba;
     s_cd_read_busy = 0;
 
-    n64_notify_mem_write(buf, sectors * 2048);
+    if (transferred) n64_notify_mem_write(buf, transferred * 2048);
+    if (transferred != sectors) {
+        cpu->gpr[2] = 0;
+        return;
+    }
 
     uint32_t t_end = TICKS_READ();
     uint32_t total_us = TICKS_TO_US(t_end - t_start);

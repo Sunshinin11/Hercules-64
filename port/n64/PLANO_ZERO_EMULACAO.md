@@ -269,6 +269,12 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - `80044228` e `8004459C` emitem FT4 completos na OT nativa. A ordem é preservada no ponto em que a coordenada do quarto vértice está pronta. Entradas de continuação no meio de um pacote mantêm o caminho de compatibilidade.
 - Com as escritas antigas preservadas na ROM de auditoria do ares, a comparação acumulou 92.866 pacotes e zero divergências. Os outros produtores de FT4 e SPRT continuam no roteiro.
 
+### F7a – Leitura de dados do cartucho por trecho
+
+- Cada solicitação copia os setores contíguos a partir do bloco descomprimido, com validação do índice e da quantidade transferida. Um erro de leitura passa a interromper a solicitação no ponto da falha.
+- O ares carregou o título, o engine1 e a primeira fase e produziu as capturas 2500 e 3500. As diferenças de 1005 e 1344 pixels em relação à referência são as mesmas observadas na variação anterior de layout.
+- A resolução dos arquivos do jogo por nome ou ID continua no roteiro.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**
