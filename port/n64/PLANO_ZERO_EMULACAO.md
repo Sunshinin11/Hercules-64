@@ -307,6 +307,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - O produtor 8003D35C escolhe entre SPRT e FT4 a partir dos atributos das faixas. O caminho nativo mantém a ordem nas duas listas de desenho, as coordenadas e o avanço do buffer necessários ao código restante.
 - No ares, as primeiras 46.932 faixas FT4 e 24.136 SPRT dos dois produtores tiveram zero divergências contra os campos originais.
 
+### F6i – Leitura parcial de texturas no cartucho
+
+- Nas consultas de textura e paleta, o atlas sobrepõe somente as palavras pedidas. As escritas, cópias e descargas de regiões continuam cobertas pelo caminho de compatibilidade.
+- No roteiro do ares, o log deixou de registrar reconstruções de uploads para renderizar o título e a primeira fase. Em trechos do título apareceram 344.064 bytes de blocos, ante 507.904 bytes no teste anterior. O pico de 718.848 bytes no fluxo completo ainda precisa baixar.
+
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
    **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**

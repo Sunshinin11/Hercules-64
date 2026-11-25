@@ -724,9 +724,8 @@ static PalEntry* pal_cache_get(uint16_t clut, int format) {
     p->y = (int16_t)y;
     s_pal_map[map_idx] = (int16_t)best;
     const int n = format == 0 ? 16 : 256;
-    herc_atlas_prepare_shadow(x, y, n, 1, false);
     uint16_t row[256];
-    herc_texture_read_span(x, y, n, row);
+    herc_atlas_read_words(x, y, n, row);
     if (!herc_atlas_read_palette(row, x, y, format, p->tlut)) {
         for (int i = 0; i < n; i++) {
             uint16_t c15 = row[i];
@@ -805,12 +804,11 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
     const int words = 16 << format;
     const int w0 = page_x + bu / (4 >> format);
     if (!herc_atlas_read_tile(w0, page_y + bv, format, e->data)) {
-        herc_atlas_prepare_shadow(w0, page_y + bv, words, gh, false);
         uint16_t source[64];
         uint16_t *out = (uint16_t *)e->data;
         if (format == 0) {
             for (int row = 0; row < gh; ++row, out += words) {
-                herc_texture_read_span(w0, page_y + bv + row, words, source);
+                herc_atlas_read_words(w0, page_y + bv + row, words, source);
                 for (int col = 0; col < words; ++col) {
                     uint16_t word = source[col];
                     out[col] = ((word & 15) << 12) | ((word & 0xf0) << 4) |
@@ -819,7 +817,7 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
             }
         } else if (format == 1) {
             for (int row = 0; row < gh; ++row, out += words) {
-                herc_texture_read_span(w0, page_y + bv + row, words, source);
+                herc_atlas_read_words(w0, page_y + bv + row, words, source);
                 for (int col = 0; col < words; ++col) {
                     uint16_t word = source[col];
                     out[col] = (word << 8) | (word >> 8);
@@ -827,7 +825,7 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
             }
         } else {
             for (int row = 0; row < gh; ++row, out += words) {
-                herc_texture_read_span(w0, page_y + bv + row, words, source);
+                herc_atlas_read_words(w0, page_y + bv + row, words, source);
                 for (int col = 0; col < words; ++col)
                     out[col] = ps1_to_rdp_color(source[col]);
             }

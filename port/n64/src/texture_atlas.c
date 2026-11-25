@@ -175,6 +175,31 @@ bool herc_atlas_read_tile(int x, int y, int format, void *output) {
     return false;
 }
 
+/* Merge only the requested words from active uploads. Cached atlas uploads
+ * have not necessarily written to the compatibility texture store yet. */
+void herc_atlas_read_words(int x, int y, unsigned count, uint16_t *output) {
+    herc_texture_read_span(x, y, count, output);
+    x &= 1023;
+    y &= 511;
+    while (count) {
+        unsigned width = count < (unsigned)(1024 - x) ? count : (unsigned)(1024 - x);
+        for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
+            const AtlasAsset *asset = active[i].asset;
+            if (!asset || active[i].materialized || y < asset->y || y >= asset->y + asset->height)
+                continue;
+            int left = x > asset->x ? x : asset->x;
+            int right = x + width < asset->x + asset->width ? x + width : asset->x + asset->width;
+            if (left >= right) continue;
+            unsigned offset = (y - asset->y) * asset->width + (left - asset->x);
+            bool read = atlas_read(asset->raw_offset + offset * 2, output + left - x, (right - left) * 2);
+            assertf(read, "texture atlas: failed to read part of an active upload");
+        }
+        count -= width;
+        output += width;
+        x = 0;
+    }
+}
+
 bool herc_atlas_read_palette(const uint16_t *row, int x, int y, int format, uint16_t *output) {
 #ifdef HERC_SWAP_RB
     (void)row; (void)x; (void)y; (void)format; (void)output;
