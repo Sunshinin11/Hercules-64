@@ -320,6 +320,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Nas consultas de textura e paleta, o atlas sobrepõe somente as palavras pedidas. As escritas, cópias e descargas de regiões continuam cobertas pelo caminho de compatibilidade.
 - No roteiro do ares, o log deixou de registrar reconstruções de uploads para renderizar o título e a primeira fase. Em trechos do título apareceram 344.064 bytes de blocos, ante 507.904 bytes no teste anterior. O pico de 718.848 bytes no fluxo completo ainda precisa baixar.
 
+### F6j – Descarga parcial de texturas
+
+- StoreImage lê os dados pedidos no atlas ou nos blocos esparsos, conforme a origem de cada trecho. Ler uma sub-região deixou de reconstruir o upload inteiro na RAM. As leituras de diagnóstico de sprites usam a mesma busca.
+- A validação no host conferiu uma região que atravessa o atlas, a ordem das palavras no destino, o wrap nas bordas e a ausência de alocação no bloco esparso.
+
 ### F7b – Arquivo comprimido e identidade dos executáveis
 
 - A janela LZ4 de 32 KiB reduz o pacote de 27.969.920 para 26.906.960 bytes. A descompressão dos 1.341 blocos das duas versões produziu os mesmos 43.931.648 bytes do disco.

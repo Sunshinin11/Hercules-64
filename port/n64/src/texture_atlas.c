@@ -200,6 +200,20 @@ void herc_atlas_read_words(int x, int y, unsigned count, uint16_t *output) {
     }
 }
 
+void herc_atlas_download(uint32_t address, int x, int y, int width, int height) {
+    uint16_t words[64] __attribute__((aligned(16)));
+    for (int row = 0; row < height; ++row) {
+        for (int col = 0; col < width;) {
+            int count = width - col < 64 ? width - col : 64;
+            herc_atlas_read_words(x + col, y + row, count, words);
+            for (int i = 0; i < count; ++i)
+                n64_mem_write_u16(address + i * 2, words[i]);
+            address += count * 2;
+            col += count;
+        }
+    }
+}
+
 bool herc_atlas_read_palette(const uint16_t *row, int x, int y, int format, uint16_t *output) {
 #ifdef HERC_SWAP_RB
     (void)row; (void)x; (void)y; (void)format; (void)output;

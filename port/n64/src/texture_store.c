@@ -119,33 +119,19 @@ void herc_texture_copy(int x, int y, int width, int height, int dx, int dy) {
     }
 }
 
-static void guest_copy(uint32_t address, int x, int y, int width, int height, bool upload) {
+void herc_texture_upload(uint32_t address, int x, int y, int width, int height) {
     uint16_t words[TW];
     for (int row = 0; row < height; ++row) {
         for (int col = 0; col < width;) {
             int count = width - col < TW ? width - col : TW;
-            if (upload) {
-                for (int i = 0; i < count; ++i)
-                    words[i] = n64_mem_read_u16(address + i * 2);
-                herc_texture_write_span(x + col, y + row, count, words);
-            } else {
-                herc_texture_read_span(x + col, y + row, count, words);
-                for (int i = 0; i < count; ++i)
-                    n64_mem_write_u16(address + i * 2, words[i]);
-            }
+            for (int i = 0; i < count; ++i)
+                words[i] = n64_mem_read_u16(address + i * 2);
+            herc_texture_write_span(x + col, y + row, count, words);
             address += count * 2;
             col += count;
         }
     }
-}
-
-void herc_texture_upload(uint32_t address, int x, int y, int width, int height) {
-    guest_copy(address, x, y, width, height, true);
 #ifdef HERC_TEXTURE_TRACE
     debugf("[TEXSTORE] tiles=%u bytes=%u\n", resident_tiles, resident_tiles * (TW * TH * 2));
 #endif
-}
-
-void herc_texture_download(uint32_t address, int x, int y, int width, int height) {
-    guest_copy(address, x, y, width, height, false);
 }

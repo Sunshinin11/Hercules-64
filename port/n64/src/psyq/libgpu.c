@@ -1547,11 +1547,9 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
                 int page_y = ((s_cur_drawenv.tpage >> 4) & 1) * 256;
                 int clut_x = (clut & 0x3F) * 16;
                 int clut_y = (clut >> 6) & 0x1FF;
-                herc_atlas_prepare_shadow(clut_x, clut_y, 4, 1, false);
-                herc_atlas_prepare_shadow(page_x + (u0 >> 2), page_y + v0, 2, 1, false);
                 uint16_t colors[4], texels[2];
-                herc_texture_read_span(clut_x, clut_y, 4, colors);
-                herc_texture_read_span(page_x + (u0 >> 2), page_y + v0, 2, texels);
+                herc_atlas_read_words(clut_x, clut_y, 4, colors);
+                herc_atlas_read_words(page_x + (u0 >> 2), page_y + v0, 2, texels);
                 HLOG("[DIAG SPRT #%d] frame=%lu buf=%d pos=(%d,%d) sz=(%d,%d) uv=(%d,%d) tpage=0x%04X(fmt=%d,xy=[%d,%d]) clut=0x%04X(xy=[%d,%d]) c=[0x%04X,0x%04X,0x%04X,0x%04X] t=[0x%04X,0x%04X] rgb=(%u,%u,%u) code=0x%02X\n",
                        s_sprt_diag_count, (unsigned long)s_frame_counter, s_draw_buf_idx,
                        x0, y0, w, h, u0, v0,
@@ -1842,8 +1840,7 @@ void herc_StoreImage(CPUState* cpu) {
         ++s_texture_trace_epoch;
         debugf("[TEXTRACE] %lu store %08lx %d %d %d %d\n", (unsigned long)s_frame_counter, (unsigned long)p_data, rx, ry, rw, rh);
 #endif
-        herc_atlas_prepare_shadow(rx, ry, rw, rh, false);
-        herc_texture_download(p_data, rx, ry, rw, rh);
+        herc_atlas_download(p_data, rx, ry, rw, rh);
     }
     cpu->gpr[2] = 0;
 }

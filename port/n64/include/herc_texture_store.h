@@ -8,6 +8,5 @@ void herc_texture_write_span(int x, int y, int count, const uint16_t *words);
 void herc_texture_clear(int x, int y, int width, int height, uint16_t word);
 void herc_texture_copy(int x, int y, int width, int height, int dst_x, int dst_y);
 void herc_texture_upload(uint32_t address, int x, int y, int width, int height);
-void herc_texture_download(uint32_t address, int x, int y, int width, int height);
 
 #endif
