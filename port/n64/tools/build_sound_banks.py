@@ -114,25 +114,68 @@ def convert_sample(data, key, output, converter, scratch):
     return True
 
 
+def pack_attributes(header):
+    programs = struct.unpack_from("<H", header, 18)[0]
+    if programs > 128 or len(header) < 2080 + programs * 512 + 512:
+        raise ValueError("invalid VAB attribute table")
+    records, tones = bytearray(), bytearray()
+    offset = 2080
+    for program in range(128):
+        record = header[32 + program * 16:48 + program * 16]
+        count = record[0]
+        if count > 16:
+            raise ValueError("invalid VAB program tone count")
+        records.extend(record)
+        records.extend(struct.pack(">HH", len(tones) // 32, 0))
+        if count:
+            tones.extend(header[offset:offset + count * 32])
+            offset += 512
+    if offset != 2080 + programs * 512:
+        raise ValueError("VAB program count differs from tone records")
+    return b"HAT1" + records + tones
+
+
+def write_attributes(data, output):
+    _, start, end = struct.unpack_from("<3I", data)
+    if start + 32 > end or end > len(data) or data[start:start + 4] != b"pBAV":
+        return
+    header = data[start:end]
+    programs = struct.unpack_from("<H", header, 18)[0]
+    header = header[:2080 + programs * 512 + 512]
+    key = fnv1a(header)
+    path = output / f"{key:08x}.bin"
+    attributes = pack_attributes(header)
+    if path.exists() and path.read_bytes() != attributes:
+        raise ValueError(f"VAB attribute key collision: {key:08x}")
+    path.write_bytes(attributes)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("disc", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--attributes-only", action="store_true")
     args = parser.parse_args()
     sdk = os.environ.get("N64_INST")
-    if not sdk:
+    if not sdk and not args.attributes_only:
         parser.error("set N64_INST to the libdragon SDK")
-    converter = Path(sdk) / "bin" / ("audioconv64.exe" if os.name == "nt" else "audioconv64")
+    converter = Path(sdk or "") / "bin" / ("audioconv64.exe" if os.name == "nt" else "audioconv64")
     output = args.output / "sfx"
-    output.mkdir(parents=True, exist_ok=True)
+    attributes = args.output / "sfxattr"
+    attributes.mkdir(parents=True, exist_ok=True)
+    if not args.attributes_only:
+        output.mkdir(parents=True, exist_ok=True)
     seen = {}
     count = 0
     with args.disc.open("rb") as disc, tempfile.TemporaryDirectory(prefix="herc-sfx-") as scratch:
         for name, lba, size in parse_iso(disc):
-            if not name.startswith("SND/SN."):
+            if not name.startswith(("SND/SN.", "SND/MU.")):
                 continue
             data = b"".join(read_sector_data(disc, lba + i)[2]
                             for i in range((size + SECTOR_SIZE - 1) // SECTOR_SIZE))[:size]
+            write_attributes(data, attributes)
+            if args.attributes_only or not name.startswith("SND/SN."):
+                continue
             asset_id, tone_map, samples = load_bank(data)
             if asset_id in seen:
                 if seen[asset_id] != (tone_map, samples):
@@ -144,7 +187,9 @@ def main():
                 count += convert_sample(sample_data, f"{key}-{sample:02x}", output, converter, Path(scratch))
             (output / f"{key}.bin").write_bytes(tone_map)
             print(f"{name}: {key}, {len(samples)} samples", flush=True)
-    print(f"{len(seen)} banks, {count} samples converted")
+    print(f"{len(list(attributes.glob('*.bin')))} attribute tables")
+    if not args.attributes_only:
+        print(f"{len(seen)} banks, {count} samples converted")
 
 
 if __name__ == "__main__":

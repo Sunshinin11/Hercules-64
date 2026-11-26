@@ -308,6 +308,8 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - O carregador do jogo cria a tabela de efeitos usando o identificador do programa e o volume do primeiro tom do VAB. As duas consultas retornavam sem preencher a estrutura. Com os atributos retornados, o ares abriu efeitos do título e da primeira fase, incluindo os programas 51 e 52 do banco 3. A cópia dos atributos reduziu o heap disponível em cerca de 70 KB na carga do primeiro overlay.
 
+- As 36 tabelas compactas de atributos ocupam 138.672 bytes no cartucho. O ares confirmou a leitura por DMA nos bancos do título e da primeira fase e continuou tocando os efeitos do banco 3. O heap após carregar OV1 passou de 702.336 para 769.496 bytes entre essas ROMs de teste.
+
 ### F5c (6) – Faixas do cenário
 
 - O produtor 8003D35C escolhe entre SPRT e FT4 a partir dos atributos das faixas. O caminho nativo mantém a ordem nas duas listas de desenho, as coordenadas e o avanço do buffer necessários ao código restante.
@@ -330,5 +332,5 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
    Os codigos nao vem de constantes no codigo (os moldes sao copiados dos dados do modelo), por isso so um gancho em tempo de execucao acha os produtores. O gancho nos acessores infla cada DSO (~7%), entao fica atras de -DHERC_PRODUCERS_HOOK (so escritas u32; _HOOK_ALL inclui u8/u16 e estoura o heap). O relatorio sai 4 quadros apos o quadro 2500 (buffer duplo).
 2. F6: texturas. Opcao recomendada: modelo do Driver 2 (VRAM em RDRAM como atlas convertido na carga + microcodigo RSP que carrega janela/paleta na TMEM), ou conversao offline por manifesto de LoadImage. Libera ~1,3 MB e corta as ~389 cargas de TMEM por quadro feitas pela CPU.
 3. F4: GTE do engine3 e do titulo (31 + 19 funcoes) no mesmo padrao do engine1 (patch por PC + projecao float).
-4. F8 (fidelidade): audio esta mudo (libspu/libsnd stub) e filmes/XA pulados; pela ordem de prioridades do projeto isso e regressao de conteudo.
+4. F8 (fidelidade): testar loops, pausa e retomada de música e as demais combinações de efeitos, falas e filmes em jogo.
 5. Logica: 800386E8 (~33 ms) e o custo do codigo recompilado em si; candidatas a reescrita nativa por perfil interno.

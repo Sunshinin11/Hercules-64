@@ -4,7 +4,8 @@
 #include <stdlib.h>
 
 enum { SOUND_BANKS = 32, SOUND_VOICES = 16, BANK_PROGRAMS = 128,
-       PROGRAM_BYTES = 16, PROGRAM_TONES = 16, TONE_BYTES = 32 };
+       PROGRAM_BYTES = 16, PROGRAM_TONES = 16, TONE_BYTES = 32,
+       CART_PROGRAM_BYTES = 20, CART_TONES_START = 4 + BANK_PROGRAMS * CART_PROGRAM_BYTES };
 
 typedef struct {
     uint32_t header_hash;
@@ -13,6 +14,8 @@ typedef struct {
     FILE *tones;
     uint8_t *attributes;
     unsigned program_count;
+    pi_addr_t rom_attributes;
+    unsigned rom_attribute_bytes;
 } SoundBank;
 
 typedef struct {
@@ -248,14 +251,39 @@ void herc_sound_open_bank(unsigned bank, uint32_t header) {
     uint32_t size = n64_mem_read_u32(header + 12);
     if (programs > BANK_PROGRAMS || size < header_size || size > 0x80000) return;
     SoundBank *current = &banks[bank];
+    current->body_size = size - header_size;
+    current->header_hash = hash_guest_bytes(2166136261u, header, header_size);
+    char path[28];
+    snprintf(path, sizeof(path), "/sfxattr/%08lx.bin", (unsigned long)current->header_hash);
+    int bytes = dfs_rom_size(path);
+#ifdef HERC_SOUND_AUDIT
+    debugf("[SFX] attributes bank=%u header=%08lx bytes=%d\n",
+           bank, (unsigned long)current->header_hash, bytes);
+#endif
+    if (bytes >= CART_TONES_START) {
+        pi_addr_t rom = dfs_rom_addr(path);
+        uint32_t signature __attribute__((aligned(16)));
+        data_cache_hit_writeback_invalidate(&signature, sizeof(signature));
+        dma_read(&signature, rom, sizeof(signature));
+#ifdef HERC_SOUND_AUDIT
+        debugf("[SFX] ROM attributes addr=%08lx signature=%08lx\n",
+               (unsigned long)rom, (unsigned long)signature);
+#endif
+        if (signature == 0x48415431u) {
+            current->rom_attributes = rom;
+            current->rom_attribute_bytes = bytes;
+#ifdef HERC_SOUND_AUDIT
+            debugf("[SFX] bank=%u attributes from cartridge\n", bank);
+#endif
+            return;
+        }
+    }
     current->attributes = malloc(attributes_size);
     if (current->attributes) {
         for (uint32_t i = 0; i < attributes_size; ++i)
             current->attributes[i] = n64_mem_read_u8(header + 32 + i);
         current->program_count = programs;
     }
-    banks[bank].body_size = size - header_size;
-    banks[bank].header_hash = hash_guest_bytes(2166136261u, header, header_size);
 }
 
 bool herc_sound_get_attribute(unsigned bank, unsigned program, int tone, uint32_t output) {
@@ -263,7 +291,24 @@ bool herc_sound_get_attribute(unsigned bank, unsigned program, int tone, uint32_
     bool tone_requested = tone >= 0;
     unsigned size = tone_requested ? TONE_BYTES : PROGRAM_BYTES;
     const uint8_t *record = NULL;
-    if (bank < SOUND_BANKS && program < BANK_PROGRAMS && banks[bank].attributes) {
+    uint8_t cart_record[TONE_BYTES] __attribute__((aligned(16)));
+    if (bank < SOUND_BANKS && program < BANK_PROGRAMS && banks[bank].rom_attributes) {
+        const SoundBank *source = &banks[bank];
+        pi_addr_t rom = source->rom_attributes;
+        data_cache_hit_invalidate(cart_record, sizeof(cart_record));
+        dma_read(cart_record, rom + 4 + program * CART_PROGRAM_BYTES, CART_PROGRAM_BYTES);
+        if (!tone_requested) {
+            record = cart_record;
+        } else if (tone < PROGRAM_TONES && tone < cart_record[0]) {
+            unsigned first_tone = (cart_record[16] << 8) | cart_record[17];
+            unsigned offset = CART_TONES_START + (first_tone + tone) * TONE_BYTES;
+            if (offset <= source->rom_attribute_bytes - TONE_BYTES) {
+                data_cache_hit_invalidate(cart_record, sizeof(cart_record));
+                dma_read(cart_record, rom + offset, TONE_BYTES);
+                record = cart_record;
+            }
+        }
+    } else if (bank < SOUND_BANKS && program < BANK_PROGRAMS && banks[bank].attributes) {
         const uint8_t *table = banks[bank].attributes;
         const uint8_t *attributes = table + program * PROGRAM_BYTES;
         if (!tone_requested) {
