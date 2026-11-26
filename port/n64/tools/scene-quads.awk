@@ -8,17 +8,15 @@ function quad(owner, base, a, b, c, d, off, end, i, at) {
     b = "cpu->gpr[" b "]"
     c = "cpu->gpr[" c "]"
     d = "cpu->gpr[" d "]"
-    begin[pc(base)] = "    herc_load_object_camera(&camera);\n" \
-                    "    points[0] = herc_project_object_point(&camera, " a ");\n" \
-                    "    points[1] = herc_project_object_point(&camera, " b ");\n" \
-                    "    points[2] = herc_project_object_point(&camera, " c ");\n" \
+    begin[pc(base)] = "    points[0] = herc_project_scene_point(" a ");\n" \
+                    "    points[1] = herc_project_scene_point(" b ");\n" \
+                    "    points[2] = herc_project_scene_point(" c ");\n" \
                     "    have_triangle = true;"
     for (i = 0; i < 3; i++) {
         at = pc(base + off + i * 4)
         stores[at] = i
     }
-    begin[pc(base + off + 24)] = "    herc_load_object_camera(&camera);\n" \
-                               "    points[3] = herc_project_object_point(&camera, " d ");\n" \
+    begin[pc(base + off + 24)] = "    points[3] = herc_project_scene_point(" d ");\n" \
                                "    have_fourth = true;"
     at = pc(base + end)
     stores[at] = 3
@@ -41,7 +39,6 @@ BEGIN {
 scope && /^\{/ {
     print
     print "#ifdef HERC_SCENE_QUADS_AUDIT"
-    print "    ObjectCamera camera;"
     print "    uint32_t points[4] = {0};"
     print "    bool have_triangle = false, have_fourth = false;"
     print "#endif"

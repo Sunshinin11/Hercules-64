@@ -166,6 +166,31 @@ void herc_project_object_origin(CPUState *cpu, bool rebase) {
 }
 
 #ifdef HERC_SCENE_QUADS_AUDIT
+static int32_t clamp_coordinate(int32_t value, int32_t minimum, int32_t maximum) {
+    return value < minimum ? minimum : value > maximum ? maximum : value;
+}
+
+uint32_t herc_project_scene_point(uint32_t address) {
+    uint32_t xy = n64_mem_read_u32(address);
+    int32_t vertex[3] = {(int16_t)xy, (int16_t)(xy >> 16), (int16_t)n64_mem_read_u16(address + 4)};
+    int32_t view[3];
+    for (unsigned axis = 0; axis < 3; ++axis) {
+        const int16_t *row = g_gte.RT[axis];
+        int64_t transformed = (int64_t)g_gte.TR[axis] * 4096;
+        transformed += (int64_t)row[0] * vertex[0]
+                     + (int64_t)row[1] * vertex[1]
+                     + (int64_t)row[2] * vertex[2];
+        view[axis] = transformed >> 12;
+    }
+    uint16_t depth = clamp_coordinate(view[2], 0, UINT16_MAX);
+    int32_t scale = herc_perspective_scale(g_gte.H, depth);
+    int64_t x = g_gte.OFX + (int64_t)scale * clamp_coordinate(view[0], INT16_MIN, INT16_MAX);
+    int64_t y = g_gte.OFY + (int64_t)scale * clamp_coordinate(view[1], INT16_MIN, INT16_MAX);
+    uint16_t sx = clamp_coordinate(x >> 16, -1024, 1023);
+    uint16_t sy = clamp_coordinate(y >> 16, -1024, 1023);
+    return ((uint32_t)sy << 16) | sx;
+}
+
 void herc_scene_quad_audit(uint32_t projected, uint32_t legacy) {
     static unsigned compared, different, largest;
     int dx = (int16_t)projected - (int16_t)legacy;

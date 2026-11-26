@@ -44,6 +44,7 @@ typedef struct N64_GTE {
 extern N64_GTE g_gte;
 
 void n64_gte_init(void);
+uint32_t herc_perspective_scale(uint16_t focal, uint16_t depth);
 
 #ifdef __cplusplus
 }

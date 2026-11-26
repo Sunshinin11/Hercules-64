@@ -50,30 +50,20 @@ static inline int32_t gte_calc_recip(uint16_t divisor) {
     return tmp2;
 }
 
-static inline unsigned gte_clz16(uint16_t v) {
-    unsigned n = 0;
-    for (int b = 15; b >= 0; --b) {
-        if (v & (1u << b)) break;
-        ++n;
-    }
-    return n;
+uint32_t herc_perspective_scale(uint16_t focal, uint16_t depth) {
+    if ((uint32_t)depth * 2 <= focal) return 0x1FFFF;
+    if (__builtin_expect(!s_gte_div_table_init, 0))
+        gte_init_div_table();
+    unsigned shift = (unsigned)__builtin_clz((unsigned)depth) - 16u;
+    uint32_t dividend = (uint32_t)focal << shift;
+    uint32_t divisor = (uint32_t)depth << shift;
+    uint32_t ratio = ((uint64_t)dividend * gte_calc_recip((uint16_t)divisor) + 32768) >> 16;
+    return ratio > 0x1FFFF ? 0x1FFFF : ratio;
 }
 
-static int32_t gte_divide(uint16_t H, uint16_t SZ3, uint32_t* FLAG) {
-    if (__builtin_expect(!s_gte_div_table_init, 0)) {
-        gte_init_div_table();
-    }
-    if ((uint32_t)SZ3 * 2 <= (uint32_t)H) {
-        *FLAG |= FLAG_DIV_OVF;
-        return 0x1FFFF;
-    }
-    unsigned shift_bias = gte_clz16(SZ3);
-    uint32_t dividend = (uint32_t)H << shift_bias;
-    uint32_t divisor = (uint32_t)SZ3 << shift_bias;
-    uint32_t result = (uint32_t)(((uint64_t)dividend *
-                                  (uint32_t)gte_calc_recip((uint16_t)(divisor | 0x8000)) + 32768) >> 16);
-    if (result > 0x1FFFF) result = 0x1FFFF;
-    return (int32_t)result;
+static int32_t gte_divide(uint16_t focal, uint16_t depth, uint32_t *flags) {
+    if ((uint32_t)depth * 2 <= focal) *flags |= FLAG_DIV_OVF;
+    return herc_perspective_scale(focal, depth);
 }
 
 static inline void check_mac_overflow(int64_t val, int mac_num) {

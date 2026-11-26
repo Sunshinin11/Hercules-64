@@ -294,6 +294,8 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - O build com `-DHERC_TEST_LEVEL=2 -DHERC_AUTOSTART -DHERC_SCENE_QUADS_AUDIT -DHERC_FPSLOG` entra na segunda fase pela transição normal do menu. O ares confirmou ENGINE3 e OV2 pela origem do cartucho, com 1.206.576 bytes livres após OV2. A projeção em float teve 241 diferenças de até um pixel nas primeiras 33.793 coordenadas comparadas. A substituição continua em auditoria.
 
+- A variante de auditoria em ponto fixo igualou as primeiras 7.425 coordenadas medidas em ENGINE3 e 100.000 projeções determinísticas no host, incluindo saturação. O desenho continua usando os resultados do caminho atual enquanto as dependências do estado da GTE são verificadas.
+
 ### F5c (5) – SPRT do produtor 80049FB0
 
 - O HUD e os sprites desse produtor entram na OT nativa com dimensões, UV e CLUT. O desenho mantém a página de textura ativa no momento em que visita o registro.
@@ -326,6 +328,8 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - StoreImage lê os dados pedidos no atlas ou nos blocos esparsos, conforme a origem de cada trecho. Ler uma sub-região deixou de reconstruir o upload inteiro na RAM. As leituras de diagnóstico de sprites usam a mesma busca.
 - A validação no host conferiu uma região que atravessa o atlas, a ordem das palavras no destino, o wrap nas bordas e a ausência de alocação no bloco esparso.
+
+- No ares, o quadro 2400 coincidiu pixel a pixel com a captura anterior. O roteiro avançou até o quadro 4200 e iniciou a fala XA de 48 kHz.
 
 ### F7b – Arquivo comprimido e identidade dos executáveis
 
