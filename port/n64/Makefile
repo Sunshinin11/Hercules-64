@@ -123,6 +123,7 @@ $(DSOS): filesystem/%.dso: $(BUILD_DIR)/dso/%.o $(N64_LIBDIR)/dso.ld
 # Compila a projecao nativa com os mesmos flags usados na medicao.
 $(BUILD_DIR)/src/native_hot.o: N64_CFLAGS += -O2
 $(BUILD_DIR)/src/native_hot.o: include/herc_native_mesh.h
+$(BUILD_DIR)/src/trampoline.o: include/image_signatures.h
 
 $(BUILD_DIR)/src/%.o: $(SRC_DIR)/%.c
 	@mkdir -p $(dir $@)

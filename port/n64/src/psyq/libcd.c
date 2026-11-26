@@ -389,7 +389,7 @@ void herc_CdRead(CPUState* cpu) {
         return;
     }
 
-    n64_record_cart_executable(lba, buf, transferred * 2048);
+    n64_record_cart_image(lba, buf, transferred * 2048);
     uint32_t t_end = TICKS_READ();
     uint32_t total_us = TICKS_TO_US(t_end - t_start);
     uint32_t new_chunks = s_total_chunks_decompressed - start_chunks;

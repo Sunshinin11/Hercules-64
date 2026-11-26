@@ -43,45 +43,74 @@ static DispatchSlot s_dispatch_cache[DISPATCH_CACHE_SLOTS];
 static bool s_engine_region_dirty = false;
 static bool s_overlay_region_dirty = false;
 static struct {
-    uint32_t engine, source, size;
-} s_cart_executable;
-static uint32_t s_cart_engine;
+    const ImageSignature *image;
+    uint32_t source, size;
+} s_cart_image;
+static const ImageSignature *s_cart_engine, *s_cart_overlay;
 
-void n64_record_cart_executable(uint32_t lba, uint32_t dst, uint32_t bytes) {
-    uint32_t engine;
-    switch (lba) {
-        case 88: engine = 3; break;   /* EX/TITLE */
-        case 230: engine = 1; break;  /* EX/ENGINE1 */
-        case 352: engine = 2; break;  /* EX/ENGINE3 */
-        default: return;
-    }
-    s_cart_executable.engine = 0;
-    if (bytes <= 2048 || n64_mem_read_u32(dst) != 0x582D5350u ||
-        n64_mem_read_u32(dst + 4) != 0x45584520u || n64_mem_read_u32(dst + 24) != 0x80038350u)
+void n64_record_cart_image(uint32_t lba, uint32_t dst, uint32_t bytes) {
+    for (unsigned i = 0; i < NUM_ENGINE_SIGNATURES; ++i) {
+        const ImageSignature *image = &k_engine_signatures[i];
+        if (image->cart_lba != lba) continue;
+        s_cart_image.image = NULL;
+        if (bytes <= 2048 || n64_mem_read_u32(dst) != 0x582D5350u ||
+            n64_mem_read_u32(dst + 4) != 0x45584520u ||
+            n64_mem_read_u32(dst + 24) != image->vram_base)
+            return;
+        uint32_t size = n64_mem_read_u32(dst + 28);
+        if (!size || size > bytes - 2048) return;
+        s_cart_image.image = image;
+        s_cart_image.source = dst + 2048;
+        s_cart_image.size = size;
         return;
-    uint32_t size = n64_mem_read_u32(dst + 28);
-    if (!size || size > bytes - 2048) return;
-    s_cart_executable.engine = engine;
-    s_cart_executable.source = dst + 2048;
-    s_cart_executable.size = size;
+    }
+    for (unsigned i = 0; i < NUM_OVERLAY_SIGNATURES; ++i) {
+        const ImageSignature *image = &k_overlay_signatures[i];
+        if (image->cart_lba != lba) continue;
+        s_cart_image.image = NULL;
+#ifdef HERC_SHOT_FRAMES
+        debugf("[OVREAD] %s source=%08lx bytes=%lu word=%08lx expected=%08lx\n", image->name,
+               (unsigned long)dst, (unsigned long)bytes, (unsigned long)n64_mem_read_u32(dst),
+               (unsigned long)image->word0);
+#endif
+        if (bytes < image->cart_bytes || n64_mem_read_u32(dst) != image->word0) return;
+        s_cart_image.image = image;
+        s_cart_image.source = dst;
+        s_cart_image.size = image->cart_bytes;
+        return;
+    }
 }
 
-void n64_record_executable_relocation(uint32_t dst, uint32_t src, uint32_t bytes) {
-    if (dst == 0x80038350u && s_cart_executable.engine &&
-        src == s_cart_executable.source && bytes == s_cart_executable.size) {
-        s_cart_engine = s_cart_executable.engine;
-        s_cart_executable.engine = 0;
-    }
+void n64_record_image_relocation(uint32_t dst, uint32_t src, uint32_t bytes) {
+    const ImageSignature *image = s_cart_image.image;
+#ifdef HERC_SHOT_FRAMES
+    if (dst == HERC_ENGINE1_LEVEL_BASE || dst == HERC_ENGINE3_LEVEL_BASE)
+        debugf("[OVMOVE] %s src=%08lx dst=%08lx size=%lu expected-src=%08lx expected-size=%lu\n",
+               image ? image->name : "-", (unsigned long)src, (unsigned long)dst,
+               (unsigned long)bytes, (unsigned long)s_cart_image.source, (unsigned long)s_cart_image.size);
+#endif
+    if (!image || dst != image->vram_base || src != s_cart_image.source)
+        return;
+    /* The level loader rounds the archive's byte count to a whole word. */
+    uint32_t size = s_cart_image.size;
+    if (bytes != size && (image->engine_id || bytes != ((size + 3) & ~3u)))
+        return;
+    if (image->engine_id)
+        s_cart_engine = image;
+    else
+        s_cart_overlay = image;
+    s_cart_image.image = NULL;
 }
 
 void n64_notify_mem_write(uint32_t dst, uint32_t len) {
     uint32_t end = dst + len;
-    if (s_cart_executable.engine && dst < s_cart_executable.source + s_cart_executable.size &&
-        end > s_cart_executable.source - 2048)
-        s_cart_executable.engine = 0;
+    if (s_cart_image.image && dst < s_cart_image.source + s_cart_image.size && end > s_cart_image.source)
+        s_cart_image.image = NULL;
+    if (s_cart_overlay && dst < s_cart_overlay->vram_base + 16 && end > s_cart_overlay->vram_base)
+        s_cart_overlay = NULL;
     /* Engine region: 0x80038350 .. 0x80080000 */
     if (dst < 0x80080000u && end > 0x80038350u) {
-        if (dst < 0x80038360u) s_cart_engine = 0;
+        if (dst < 0x80038360u) s_cart_engine = NULL;
         s_engine_region_dirty = true;
     }
     if (dst < 0x80084000u && end > HERC_ENGINE3_LEVEL_BASE) {
@@ -91,15 +120,9 @@ void n64_notify_mem_write(uint32_t dst, uint32_t len) {
 
 void n64_check_dirty_images(uint32_t pc) {
     if (s_engine_region_dirty && pc >= 0x80038350u && pc < 0x80080000u) {
-        const ImageSignature *matched = NULL;
-        for (unsigned i = 0; i < NUM_ENGINE_SIGNATURES && s_cart_engine; i++) {
-            if (k_engine_signatures[i].engine_id == s_cart_engine) {
-                matched = &k_engine_signatures[i];
-                HERR("[IMG] %s identificado pelo arquivo do cartucho\n", matched->name);
-                break;
-            }
-        }
-        s_cart_engine = 0;
+        const ImageSignature *matched = s_cart_engine;
+        s_cart_engine = NULL;
+        if (matched) HERR("[IMG] %s identificado pelo arquivo do cartucho\n", matched->name);
         uint32_t base = 0x80038350u;
         uint32_t w0 = n64_mem_read_u32(base + 0);
         uint32_t w1 = n64_mem_read_u32(base + 4);
@@ -139,8 +162,11 @@ void n64_check_dirty_images(uint32_t pc) {
     uint32_t overlay_base = g_n64_engine == 1 ? HERC_ENGINE1_LEVEL_BASE : HERC_ENGINE3_LEVEL_BASE;
     if (s_overlay_region_dirty && g_n64_engine >= 1 && g_n64_engine <= 2 &&
         pc >= overlay_base && pc < 0x80084000u) {
-        const ImageSignature* matched = NULL;
-        for (int i = 0; i < NUM_OVERLAY_SIGNATURES; i++) {
+        const ImageSignature* matched = s_cart_overlay && s_cart_overlay->vram_base == overlay_base
+                                      ? s_cart_overlay : NULL;
+        s_cart_overlay = NULL;
+        if (matched) HERR("[IMG] %s identificado pelo arquivo do cartucho\n", matched->name);
+        for (int i = 0; !matched && i < NUM_OVERLAY_SIGNATURES; i++) {
             const ImageSignature* sig = &k_overlay_signatures[i];
             if (sig->vram_base != overlay_base) continue;
             if (sig->word0 != n64_mem_read_u32(overlay_base) ||

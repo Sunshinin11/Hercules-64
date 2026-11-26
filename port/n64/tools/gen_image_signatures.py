@@ -43,7 +43,7 @@ def main():
         w0, w1, w2, w3 = struct.unpack('<4I', data[:16])
         mid_off = 0x400
         mid_w = struct.unpack('<I', data[mid_off:mid_off+4])[0]
-        engine_entries.append((name, eid, 0, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr))
+        engine_entries.append((name, eid, 0, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr, *files[fname]))
 
     manifest = json.loads(MANIFEST.read_text(encoding="utf-8"))
     load_addresses = {
@@ -63,7 +63,7 @@ def main():
         w3 = struct.unpack('<I', data[12:16])[0] if sz >= 16 else 0
         mid_off = min(sz - 4, 0x100) if sz >= 4 else 0
         mid_w = struct.unpack('<I', data[mid_off:mid_off+4])[0] if sz >= 4 else 0
-        overlay_entries.append((f"OV{i}", 0, i, vram, w0, w1, w2, w3, mid_off, mid_w, 0, 0, min(sz // 4, 4)))
+        overlay_entries.append((f"OV{i}", 0, i, vram, w0, w1, w2, w3, mid_off, mid_w, 0, 0, min(sz // 4, 4), *files[fname]))
 
     out_lines = [
         "/* Auto-generated image signatures and entry table for N64 dynamic image switching */",
@@ -87,6 +87,7 @@ def main():
         "    uint32_t gp;",
         "    uint32_t main_entry;",
         "    uint32_t header_words;",
+        "    uint32_t cart_lba, cart_bytes;",
         "} ImageSignature;",
         "",
         f'#define HERC_ENGINE1_LEVEL_BASE 0x{load_addresses["OV/OV1."]:08x}u',
@@ -96,15 +97,15 @@ def main():
         "static const ImageSignature k_engine_signatures[NUM_ENGINE_SIGNATURES] = {",
     ]
 
-    for name, eid, lid, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr in engine_entries:
-        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u, 4u }},')
+    for name, eid, lid, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr, lba, size in engine_entries:
+        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u, 4u, {lba}u, {size}u }},')
     out_lines.append("};")
     out_lines.append("")
 
     out_lines.append(f"#define NUM_OVERLAY_SIGNATURES {len(overlay_entries)}")
     out_lines.append("static const ImageSignature k_overlay_signatures[NUM_OVERLAY_SIGNATURES] = {")
-    for name, eid, lid, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr, header_words in overlay_entries:
-        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u, {header_words}u }},')
+    for name, eid, lid, vram, w0, w1, w2, w3, mid_off, mid_w, gp, main_addr, header_words, lba, size in overlay_entries:
+        out_lines.append(f'    {{ "{name}", {eid}u, {lid}u, 0x{vram:08x}u, 0x{w0:08x}u, 0x{w1:08x}u, 0x{w2:08x}u, 0x{w3:08x}u, 0x{mid_off:x}u, 0x{mid_w:08x}u, 0x{gp:08x}u, 0x{main_addr:08x}u, {header_words}u, {lba}u, {size}u }},')
     out_lines.append("};")
     out_lines.append("")
     out_lines.append("#endif /* IMAGE_SIGNATURES_H */")

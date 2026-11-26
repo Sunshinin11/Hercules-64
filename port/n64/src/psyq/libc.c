@@ -85,8 +85,10 @@ void herc_memmove(CPUState* cpu) {
     } else {
         herc_memcpy(cpu);
     }
-    if (cpu->gpr[31] == 0x80013074u)
-        n64_record_executable_relocation(dst, src, len);
+    uint32_t caller = cpu->gpr[31];
+    if (caller == 0x80013074u || (caller == 0x80043C28u && g_n64_engine == 1) ||
+        (caller == 0x80049608u && g_n64_engine == 2))
+        n64_record_image_relocation(dst, src, len);
     cpu->gpr[2] = dst;
 }
 

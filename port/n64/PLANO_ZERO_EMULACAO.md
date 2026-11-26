@@ -321,7 +321,7 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 ### F7b – Arquivo comprimido e identidade dos executáveis
 
 - A janela LZ4 de 32 KiB reduz o pacote de 27.969.920 para 26.906.960 bytes. A descompressão dos 1.341 blocos das duas versões produziu os mesmos 43.931.648 bytes do disco.
-- O índice passa a validar os limites e tamanhos de cada bloco antes da primeira leitura. O loader associa os executáveis à entrada do cartucho após conferir o cabeçalho e a realocação. O ares confirmou o caminho por origem para TITLE e ENGINE1 e carregou a primeira fase. ENGINE3 e a identificação dos overlays de fase ainda precisam de validação.
+- O índice passa a validar os limites e tamanhos de cada bloco antes da primeira leitura. O loader associa os executáveis à entrada do cartucho após conferir o cabeçalho e a realocação. O ares confirmou o caminho por origem para TITLE e ENGINE1 e carregou a primeira fase. A tabela gerada também carrega os endereços e tamanhos de cada overlay. O ares confirmou OV1 pela origem do cartucho após a realocação de 53.808 bytes, alinhada a partir dos 53.806 bytes do arquivo. O caminho do ENGINE3 ainda precisa de validação em jogo.
 
 ## 7. Proximos passos (estado em 24/11 ~21h)
 1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
