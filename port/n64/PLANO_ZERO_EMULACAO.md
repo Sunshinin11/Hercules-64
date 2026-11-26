@@ -319,6 +319,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - O produtor 8003D35C escolhe entre SPRT e FT4 a partir dos atributos das faixas. O caminho nativo mantém a ordem nas duas listas de desenho, as coordenadas e o avanço do buffer necessários ao código restante.
 - No ares, as primeiras 46.932 faixas FT4 e 24.136 SPRT dos dois produtores tiveram zero divergências contra os campos originais.
 
+### F5c (7) – Modelos da fase
+
+- O produtor `80039D34` registra as faces na lista nativa com a cor, os quatro vértices, a textura e a paleta de profundidade. A ordem de inserção e o avanço do buffer seguem os pontos originais. O caminho por pacotes cobre reentradas intermediárias e esgotamento do pool.
+- No ares, 37.951 FT4 desse produtor integraram uma amostra com 66.495 comparações e nenhuma divergência de campos.
+
 ### F6i – Leitura parcial de texturas no cartucho
 
 - Nas consultas de textura e paleta, o atlas sobrepõe somente as palavras pedidas. As escritas, cópias e descargas de regiões continuam cobertas pelo caminho de compatibilidade.

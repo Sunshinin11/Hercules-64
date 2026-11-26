@@ -2527,7 +2527,7 @@ static AuditRec s_audit_strip;
 static unsigned s_audit_strip_kind;
 static uint32_t s_audit_strip_ft4, s_audit_strip_bad;
 static uint32_t s_audit_total = 0, s_audit_bad = 0;
-static uint32_t s_audit_by_producer[6];
+static uint32_t s_audit_by_producer[7];
 
 void herc_emit_audit(unsigned producer, uint32_t pkt, uint32_t col, const uint32_t xy[4], const uint16_t uv[4], uint16_t clut, uint16_t tpage) {
     if (s_audit_n >= 1024) return;
@@ -2599,6 +2599,7 @@ static void audit_check(void) {
              (unsigned long)s_audit_bad, (unsigned long)s_audit_by_producer[4]);
         HERR("[AUDIT] screen sprites=%lu divergentes=%lu\n", (unsigned long)s_audit_by_producer[5],
              (unsigned long)s_audit_sprt_bad);
+        HERR("[AUDIT] model FT4=%lu\n", (unsigned long)s_audit_by_producer[6]);
         HERR("[AUDIT] strip FT4=%lu divergentes=%lu\n",
              (unsigned long)s_audit_strip_ft4, (unsigned long)s_audit_strip_bad);
     }

@@ -92,11 +92,39 @@ BEGIN {
     patch["8003F448"] = ""
     patch["8003F44C"] = "    herc_native_ft4_emit(cpu->gpr[11], cpu->gpr[15], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[24], np_tpage);"
     audit_call["8003F44C"] = "    herc_emit_audit(4, cpu->gpr[11], np_col, np_xy, np_uv, (uint16_t)cpu->gpr[24], np_tpage);"
-    n_funcs = 5
+    # 80039D34 emits FT4 for level models, including fogged palettes.
+    patch["80039EEC"] = "    np_xy[0] = cpu->gpr[2];"
+    patch["80039EF8"] = "    np_xy[1] = cpu->gpr[2];"
+    patch["80039F04"] = "    np_xy[2] = cpu->gpr[2];"
+    patch["80039F90"] = "    np_xy[0] = cpu->gpr[4];"
+    patch["80039F88"] = "    np_xy[1] = cpu->gpr[2];"
+    patch["80039F8C"] = "    np_xy[2] = cpu->gpr[3];"
+    patch["80039FB0"] = "    np_xy[0] = n64_gte_read_data(12);"
+    patch["80039FB4"] = "    np_xy[1] = n64_gte_read_data(13);"
+    patch["80039FB8"] = "    np_xy[2] = n64_gte_read_data(14);"
+    patch["80039FC4"] = "    np_xy[3] = cpu->gpr[2];"
+    patch["8003A028"] = ""
+    patch["8003A034"] = "    np_slot = cpu->gpr[4];"
+    patch["8003A040"] = "    np_col = cpu->gpr[24];"
+    patch["8003A060"] = "    np_uv[0] = (uint16_t)cpu->gpr[2]; np_clut = cpu->gpr[2] >> 16;"
+    patch["8003A06C"] = "    np_uv[1] = (uint16_t)cpu->gpr[2]; np_tpage = cpu->gpr[2] >> 16;"
+    patch["8003A070"] = "    np_uv[2] = (uint16_t)cpu->gpr[3];"
+    patch["8003A098"] = "    np_uv[2] = (uint16_t)cpu->gpr[2];"
+    patch["8003A0A0"] = "    np_uv[0] = (uint16_t)cpu->gpr[3]; np_clut = cpu->gpr[3] >> 16;"
+    patch["8003A0A4"] = "    np_uv[1] = (uint16_t)cpu->gpr[4]; np_tpage = cpu->gpr[4] >> 16;"
+    patch["8003A078"] = "    np_uv[3] = (uint16_t)cpu->gpr[3];"
+    patch["8003A0A8"] = "    np_uv[3] = (uint16_t)cpu->gpr[2];"
+    for (i in patch) {
+        if (i != "8003A078" && i != "8003A0A8") continue
+        audit_call[i] = patch[i] "\n    herc_emit_audit(6, cpu->gpr[17], np_col, np_xy, np_uv, np_clut, np_tpage);"
+        patch[i] = patch[i] "\n    herc_native_ft4_emit(cpu->gpr[17], np_slot, np_col, np_xy, np_uv, np_clut, np_tpage);"
+    }
+    n_funcs = 6
 }
-/^void ov_[0-9A-F_]+_func_(8003EDD0|8003EA8C|8004459C|80044228|8003F1AC)\([^;]*$/ {
+/^void ov_[0-9A-F_]+_func_(8003EDD0|8003EA8C|8004459C|80044228|8003F1AC|80039D34)\([^;]*$/ {
     prims = 1
-    tracks_resume = /func_(8004459C|80044228|8003F1AC)/
+    model = /func_80039D34/
+    tracks_resume = model || /func_(8004459C|80044228|8003F1AC)/
 }
 /^void ov_[0-9A-F_]+_func_8003D35C\([^;]*$/ { strip = 1 }
 strip && /^block_8003D4E0:/ {
@@ -160,14 +188,19 @@ prims && /^\{/ {
     if (tracks_resume) print "    uint32_t np_xy[4] = {0}; uint16_t np_uv[4] = {0}; uint32_t np_col = 0; uint16_t np_tpage = 0;"
     else print "    uint32_t np_xy[4]; uint16_t np_uv[4]; uint32_t np_col; uint16_t np_tpage;"
     if (tracks_resume) print "    bool np_resume = false;"
+    if (model) print "    uint32_t np_slot = 0; uint16_t np_clut = 0;"
     declarations++
     next
+}
+model && /case 0x800(39(ED8|EE4|F(08|10|20|58|60|A8|B0|BC|C8|EC))|3A(000|00C|010|058|07C|0AC))u: goto/ {
+    sub(/: goto/, ": np_resume = true; goto")
+    model_resumes++
 }
 tracks_resume && /case 0x800(44(79C|7B8|7CC|8D8|900|404|420|434|52C|554)|3F(34C|364|374))u: goto/ {
     sub(/: goto/, ": np_resume = true; goto")
     resume_entries++
 }
-tracks_resume && /^block_800(44(6E4|34C)|3F2EC):/ {
+tracks_resume && /^block_800(44(6E4|34C)|3F2EC|39E94):/ {
     print
     print "    np_resume = false;"
     next
@@ -198,7 +231,7 @@ prims && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
         next
     }
 }
-/^\}/ { prims = 0; tracks_resume = 0; screen_sprite = 0; strip = 0 }
+/^\}/ { prims = 0; model = 0; tracks_resume = 0; screen_sprite = 0; strip = 0 }
 { print }
 END {
     for (pc in patch) {
@@ -207,7 +240,7 @@ END {
             bad = 1
         }
     }
-    if (declarations != n_funcs || resume_entries != 13) {
+    if (declarations != n_funcs || resume_entries != 13 || model_resumes != 18) {
         print "engine1-prims: function declaration count " declarations > "/dev/stderr"
         bad = 1
     }
