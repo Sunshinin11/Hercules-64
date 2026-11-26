@@ -292,6 +292,8 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - A auditoria `-DHERC_SCENE_QUADS_AUDIT -DHERC_FPSLOG` calcula a projeção separadamente em dois produtores de quadriláteros por imagem e registra a diferença em pixels. As projeções originais ainda determinam os pacotes. Os objetos do título e engine3 compilaram com a auditoria ativa. O percurso até a primeira fase não exercitou esses produtores.
 
+- O build com `-DHERC_TEST_LEVEL=2 -DHERC_AUTOSTART -DHERC_SCENE_QUADS_AUDIT -DHERC_FPSLOG` entra na segunda fase pela transição normal do menu. O ares confirmou ENGINE3 e OV2 pela origem do cartucho, com 1.206.576 bytes livres após OV2. A projeção em float teve 241 diferenças de até um pixel nas primeiras 33.793 coordenadas comparadas. A substituição continua em auditoria.
+
 ### F5c (5) – SPRT do produtor 80049FB0
 
 - O HUD e os sprites desse produtor entram na OT nativa com dimensões, UV e CLUT. O desenho mantém a página de textura ativa no momento em que visita o registro.

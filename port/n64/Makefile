@@ -80,7 +80,7 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 # Aplica ferramentas awk e sed de projecao nativa (engine1), chamadas diretas e registradores locais (todos).
 $(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk tools/engine1-prims.awk include/herc_native_mesh.h
 
-$(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk include/herc_movies.h
+$(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk tools/title-test-level.awk include/herc_movies.h
 $(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/scene-faces.awk tools/scene-quads.awk include/herc_native_mesh.h
 
 $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
@@ -95,7 +95,9 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	fi
 	@if [ "$*" = "overlays_title" ]; then \
 	    awk -f tools/title-movies.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.movies.c && \
-	    mv $(BUILD_DIR)/dso/$*.movies.c $(BUILD_DIR)/dso/$*.r.c; \
+	    mv $(BUILD_DIR)/dso/$*.movies.c $(BUILD_DIR)/dso/$*.r.c && \
+	    awk -f tools/title-test-level.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.level.c && \
+	    mv $(BUILD_DIR)/dso/$*.level.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
 	@if [ "$*" = "overlays_title" ] || [ "$*" = "overlays_engine3" ]; then \
 	    awk -v overlay=$* -f tools/scene-faces.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.faces.c && \
