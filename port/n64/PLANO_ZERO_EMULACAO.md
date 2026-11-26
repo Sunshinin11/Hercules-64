@@ -294,7 +294,7 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 - O build com `-DHERC_TEST_LEVEL=2 -DHERC_AUTOSTART -DHERC_SCENE_QUADS_AUDIT -DHERC_FPSLOG` entra na segunda fase pela transição normal do menu. O ares confirmou ENGINE3 e OV2 pela origem do cartucho, com 1.206.576 bytes livres após OV2. A projeção em float teve 241 diferenças de até um pixel nas primeiras 33.793 coordenadas comparadas. A substituição continua em auditoria.
 
-- A variante de auditoria em ponto fixo igualou as primeiras 7.425 coordenadas medidas em ENGINE3 e 100.000 projeções determinísticas no host, incluindo saturação. O desenho continua usando os resultados do caminho atual enquanto as dependências do estado da GTE são verificadas.
+- A variante de auditoria em ponto fixo igualou 57.857 coordenadas medidas em ENGINE3 e 100.000 projeções determinísticas no host, incluindo saturação. O desenho continua usando os resultados do caminho atual enquanto as dependências do estado da GTE são verificadas.
 
 ### F5c (5) – SPRT do produtor 80049FB0
 
@@ -334,13 +334,11 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 ### F7b – Arquivo comprimido e identidade dos executáveis
 
 - A janela LZ4 de 32 KiB reduz o pacote de 27.969.920 para 26.906.960 bytes. A descompressão dos 1.341 blocos das duas versões produziu os mesmos 43.931.648 bytes do disco.
-- O índice passa a validar os limites e tamanhos de cada bloco antes da primeira leitura. O loader associa os executáveis à entrada do cartucho após conferir o cabeçalho e a realocação. O ares confirmou o caminho por origem para TITLE e ENGINE1 e carregou a primeira fase. A tabela gerada também carrega os endereços e tamanhos de cada overlay. O ares confirmou OV1 pela origem do cartucho após a realocação de 53.808 bytes, alinhada a partir dos 53.806 bytes do arquivo. O caminho do ENGINE3 ainda precisa de validação em jogo.
+- O índice passa a validar os limites e tamanhos de cada bloco antes da primeira leitura. O loader associa os executáveis à entrada do cartucho após conferir o cabeçalho e a realocação. O ares confirmou o caminho por origem para TITLE e ENGINE1 e carregou a primeira fase. A tabela gerada também carrega os endereços e tamanhos de cada overlay. O ares confirmou OV1 pela origem do cartucho após a realocação de 53.808 bytes, alinhada a partir dos 53.806 bytes do arquivo. A segunda fase confirmou ENGINE3 e OV2 pela mesma origem.
 
-## 7. Proximos passos (estado em 24/11 ~21h)
-1. F5c: levar para a OT nativa os ~250 prims/quadro que ainda passam pelo caminho do guest (sprites SPRT ~55-74, HUD, FT4 de outras funcoes).
-   **Produtores identificados (24/11 19h, quadro 2500, build -DHERC_PRODUCERS -DHERC_PRODUCERS_HOOK, ~264 pacotes guest: 2C:146 2E:43 64:75):**
-   escritas de 32 bits em pacotes por funcao do engine1: 8003D35C=314 (2C e SPRT 64), 8003EDD0=290 (so 2E), 8003EA8C=245 (2C/2E), 8004459C=70 (2E), 80044228=64 (2C/2E), 8003F1AC=30, 80049FB0=26 (SPRT), mais uma funcao do exe base (pc 800206CC, 15 escritas).
-   Os codigos nao vem de constantes no codigo (os moldes sao copiados dos dados do modelo), por isso so um gancho em tempo de execucao acha os produtores. O gancho nos acessores infla cada DSO (~7%), entao fica atras de -DHERC_PRODUCERS_HOOK (so escritas u32; _HOOK_ALL inclui u8/u16 e estoura o heap). O relatorio sai 4 quadros apos o quadro 2500 (buffer duplo).
+## 7. Próximos passos
+
+1. F5c. A nova captura de 26/11 na primeira fase encontrou aproximadamente 670 polígonos nativos e cinco pacotes antigos por quadro antes de o jogador avançar. Após avançar, no quadro 2100, apareceram 415 FT4 (`2C`), três comandos `E1` e dois `E3`. As 6.598 escritas FT4 observadas foram atribuídas a `80039D34`, o produtor de modelos da fase. Essa amostra passou pelo começo da fase e pelo movimento automatizado. Os ganchos foram desativados no DSO do título para manter memória suficiente para os filmes. O perfil serve para localizar rotinas e tipos de pacote.
 2. F6: texturas. Opcao recomendada: modelo do Driver 2 (VRAM em RDRAM como atlas convertido na carga + microcodigo RSP que carrega janela/paleta na TMEM), ou conversao offline por manifesto de LoadImage. Libera ~1,3 MB e corta as ~389 cargas de TMEM por quadro feitas pela CPU.
 3. F4: GTE do engine3 e do titulo (31 + 19 funcoes) no mesmo padrao do engine1 (patch por PC + projecao float).
 4. F8 (fidelidade): testar loops, pausa e retomada de música e as demais combinações de efeitos, falas e filmes em jogo.
