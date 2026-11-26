@@ -28,6 +28,55 @@ N64_GTE g_gte;
 #define FLAG_ERROR_MASK 0x7F87E000u
 #define FLAG_ERROR_BIT  0x80000000u
 
+#ifdef HERC_GTE_TAINT
+/* Auditoria: marca os registradores que um produtor nativo deixaria de atualizar
+ * e conta leituras posteriores feitas antes de alguma operacao regrava-los.
+ * Bits 0..31 = registradores de dados; bit 32 = FLAG. */
+static uint64_t s_taint;
+static uint32_t s_taint_marks, s_taint_hits[33];
+#include <dlfcn.h>
+static void taint_report(unsigned r, void *ra) {
+    Dl_info info = {0};
+    if (dladdr(ra, &info) && info.dli_sname)
+        debugf("[GTE_TAINT] leitura obsoleta r%u em %s+0x%lx (%s)\n", r, info.dli_sname,
+               (unsigned long)((uintptr_t)ra - (uintptr_t)info.dli_saddr), info.dli_fname ? info.dli_fname : "?");
+    else
+        debugf("[GTE_TAINT] leitura obsoleta r%u ra=%p\n", r, ra);
+}
+/* V0-V2, IR0-3, SXYP, SZ0-3, MAC0-3, FLAG. SXY0-2 are committed by the native producers. */
+#define TAINT_RESULTS ((1ull << 32) | 0x0F0F8F3Full)
+void herc_gte_taint_mark(void) {
+    s_taint |= TAINT_RESULTS;
+    if ((++s_taint_marks & 1023u) == 1u) {
+        unsigned total = 0;
+        for (unsigned i = 0; i < 33; ++i) total += s_taint_hits[i];
+        debugf("[GTE_TAINT] marcas=%lu leituras_obsoletas=%u (MAC1-3 %lu/%lu/%lu SXY %lu/%lu/%lu SZ3 %lu IR %lu/%lu/%lu FLAG %lu)\n",
+               (unsigned long)s_taint_marks, total,
+               (unsigned long)s_taint_hits[25], (unsigned long)s_taint_hits[26], (unsigned long)s_taint_hits[27],
+               (unsigned long)s_taint_hits[12], (unsigned long)s_taint_hits[13], (unsigned long)s_taint_hits[14],
+               (unsigned long)s_taint_hits[19], (unsigned long)s_taint_hits[9], (unsigned long)s_taint_hits[10],
+               (unsigned long)s_taint_hits[11], (unsigned long)s_taint_hits[32]);
+    }
+}
+#define taint_read(r) do { unsigned tr_ = (r); if (__builtin_expect((s_taint >> tr_) & 1u, 0)) { if (s_taint_hits[tr_]++ < 8) taint_report(tr_, __builtin_return_address(0)); } } while (0)
+static inline void taint_clear(uint64_t bits) { s_taint &= ~bits; }
+static inline void taint_shift_sxy(void) {   /* SXY0<-SXY1, SXY1<-SXY2; SXY2 regravado */
+    uint64_t t = s_taint;
+    t = (t & ~(7ull << 12)) | (((t >> 13) & 3ull) << 12);
+    s_taint = t;
+}
+static inline void taint_shift_sz(void) {    /* SZ0<-SZ1, SZ1<-SZ2, SZ2<-SZ3; SZ3 regravado */
+    uint64_t t = s_taint;
+    t = (t & ~(15ull << 16)) | (((t >> 17) & 7ull) << 16);
+    s_taint = t;
+}
+#define TAINT_OP_RTPS() do { taint_shift_sxy(); taint_shift_sz(); taint_clear((1ull << 32) | (0xFull << 24) | (0xFull << 8)); } while (0)
+#else
+#define TAINT_OP_RTPS() do { } while (0)
+#define taint_read(r) do { } while (0)
+#define taint_clear(b) do { } while (0)
+#endif
+
 static uint8_t s_gte_div_table[0x101];
 static bool s_gte_div_table_init = false;
 
@@ -266,6 +315,7 @@ uint64_t g_pf_gte_t[4]; uint32_t g_pf_gte_n[4];
 void n64_gte_rtps(void) {
     PFG(0)
     g_gte.FLAG = 0;
+    TAINT_OP_RTPS();
     if (rtps_fast(g_gte.V0, true)) { PFG_END(0) return; }
     rtps_internal(g_gte.V0, true);
     set_error_flag();
@@ -278,6 +328,7 @@ void n64_gte_rtpt(void) {
     if (!rtps_fast(g_gte.V0, false)) rtps_internal(g_gte.V0, false);
     if (!rtps_fast(g_gte.V1, false)) rtps_internal(g_gte.V1, false);
     if (!rtps_fast(g_gte.V2, true)) rtps_internal(g_gte.V2, true);
+    TAINT_OP_RTPS(); TAINT_OP_RTPS(); TAINT_OP_RTPS();
     set_error_flag();
     PFG_END(1)
 }
@@ -295,6 +346,7 @@ void n64_gte_nclip(void) {
     int64_t nclip = x0 * (y1 - y2) + x1 * (y2 - y0) + x2 * (y0 - y1);
     check_mac0_overflow(nclip);
     g_gte.MAC0 = (int32_t)nclip;
+    taint_clear((1ull << 32) | (1ull << 24));
     set_error_flag();
     PFG_END(2)
 }
@@ -326,6 +378,7 @@ void n64_gte_mvmva(void) {
     g_gte.IR1 = saturate_ir(g_gte.MAC1, 1, false);
     g_gte.IR2 = saturate_ir(g_gte.MAC2, 2, false);
     g_gte.IR3 = saturate_ir(g_gte.MAC3, 3, false);
+    taint_clear((1ull << 32) | (7ull << 25) | (7ull << 9));
     set_error_flag();
 }
 
@@ -334,6 +387,7 @@ void n64_gte_unknown(uint32_t cmd) {
 }
 
 uint32_t n64_gte_read_data(uint32_t r) {
+    taint_read(r & 31);
     switch (r) {
         case 0:  return ((uint32_t)(uint16_t)g_gte.V0[1] << 16) | (uint16_t)g_gte.V0[0];
         case 1:  return (uint32_t)(int32_t)g_gte.V0[2];
@@ -372,6 +426,7 @@ uint32_t n64_gte_read_data(uint32_t r) {
 }
 
 void n64_gte_write_data(uint32_t r, uint32_t v) {
+    taint_clear(1ull << (r & 31));
     switch (r) {
         case 0:
             g_gte.V0[0] = (int16_t)(v & 0xFFFF);
@@ -436,6 +491,7 @@ void n64_gte_write_data(uint32_t r, uint32_t v) {
 }
 
 uint32_t n64_gte_read_ctrl(uint32_t r) {
+    if (r == 31) taint_read(32);
     switch (r) {
         case 0:  return ((uint32_t)(uint16_t)g_gte.RT[0][1] << 16) | (uint16_t)g_gte.RT[0][0];
         case 1:  return ((uint32_t)(uint16_t)g_gte.RT[1][0] << 16) | (uint16_t)g_gte.RT[0][2];
@@ -548,7 +604,7 @@ void n64_gte_write_ctrl(uint32_t r, uint32_t v) {
         case 28: g_gte.DQB = (int32_t)v; break;
         case 29: g_gte.ZSF3 = (int16_t)v; break;
         case 30: g_gte.ZSF4 = (int16_t)v; break;
-        case 31: g_gte.FLAG = v & 0x7FFFF000u; break;
+        case 31: g_gte.FLAG = v & 0x7FFFF000u; taint_clear(1ull << 32); break;
         default: break;
     }
 }

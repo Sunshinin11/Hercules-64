@@ -165,11 +165,13 @@ void herc_project_object_origin(CPUState *cpu, bool rebase) {
     cpu->gpr[14] = (int32_t)view_z;
 }
 
-#ifdef HERC_SCENE_QUADS_AUDIT
 static int32_t clamp_coordinate(int32_t value, int32_t minimum, int32_t maximum) {
     return value < minimum ? minimum : value > maximum ? maximum : value;
 }
 
+/* Fixed-point projection of the scene quads (title and engine3). It matches the
+ * screen coordinates of the previous path, including the saturated cases, using the
+ * camera that the producers keep in the GTE control registers. */
 uint32_t herc_project_scene_point(uint32_t address) {
     uint32_t xy = n64_mem_read_u32(address);
     int32_t vertex[3] = {(int16_t)xy, (int16_t)(xy >> 16), (int16_t)n64_mem_read_u16(address + 4)};
@@ -191,6 +193,7 @@ uint32_t herc_project_scene_point(uint32_t address) {
     return ((uint32_t)sy << 16) | sx;
 }
 
+#ifdef HERC_SCENE_QUADS_AUDIT
 void herc_scene_quad_audit(uint32_t projected, uint32_t legacy) {
     static unsigned compared, different, largest;
     int dx = (int16_t)projected - (int16_t)legacy;

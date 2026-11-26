@@ -2,6 +2,7 @@
 #define HERC_NATIVE_MESH_H
 
 #include "n64_rt.h"
+#include "n64_gte.h"
 
 typedef struct {
     float basis[3][3];
@@ -12,9 +13,20 @@ typedef struct {
 void herc_load_object_camera(ObjectCamera *camera);
 uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, int z);
 void herc_project_object_origin(CPUState *cpu, bool rebase);
-#ifdef HERC_SCENE_QUADS_AUDIT
 uint32_t herc_project_scene_point(uint32_t address);
+/* The engine3 point loops (800437EC) store the screen FIFO's last entry before their
+ * first projection, so they may consume the last point of the previous quad. Leave
+ * the FIFO as RTPT + RTPS would: the second, third and fourth points. */
+static inline void herc_scene_quad_commit(uint32_t p1, uint32_t p2, uint32_t p3) {
+    g_gte.SXY[0] = (int32_t)p1;
+    g_gte.SXY[1] = (int32_t)p2;
+    g_gte.SXY[2] = (int32_t)p3;
+}
+#ifdef HERC_SCENE_QUADS_AUDIT
 void herc_scene_quad_audit(uint32_t projected, uint32_t legacy);
+#endif
+#ifdef HERC_GTE_TAINT
+void herc_gte_taint_mark(void);
 #endif
 
 /* Signed double area in screen coordinates. Use modulo 2^32 for the

@@ -230,9 +230,12 @@ static void pf_fn_add(uint32_t pc, uint64_t dt) {
 }
 uint32_t herc_prof_last_pc(void) { return s_pf_prev; }
 uint32_t herc_prof_calls(void) { return s_pf_calls; }
+#ifndef HERC_PROF_TOP
+#define HERC_PROF_TOP 10
+#endif
 void herc_prof_dump(void) {
-    uint32_t top[10]; int nt = 0;
-    for (int r = 0; r < 10; r++) {
+    uint32_t top[HERC_PROF_TOP]; int nt = 0;
+    for (int r = 0; r < HERC_PROF_TOP; r++) {
         int bi = -1; uint64_t bt = 0;
         for (int i = 0; i < 2048; i++) {
             if (!s_pf_fn[i].pc) continue;

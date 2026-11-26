@@ -13,6 +13,9 @@ N64_ROM_SAVETYPE = sram256k
 N64_ROM_EXPANSIONPAK = required
 N64_MKDFS_ROOT = filesystem
 
+# Profiling builds can set DIRECT_CALLS=0 so the dispatcher times each function on its own.
+DIRECT_CALLS ?= 1
+
 # Trace dispatch flag (0 = off by default, 1 = on)
 N64_TRACE_DISPATCH ?= 0
 
@@ -57,7 +60,7 @@ ALL_OBJS  := $(SRC_OBJS) $(PSYQ_OBJS) $(BASE_GEN_OBJS)
 $(ALL_OBJS) $(DSO_OBJS): $(BUILD_DIR)/herc-build.flags
 $(BUILD_DIR)/herc-build.flags: FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' '$(N64_TRACE_DISPATCH) $(HERC_DEFS)' > $@.tmp
+	@printf '%s\n' '$(N64_TRACE_DISPATCH) $(DIRECT_CALLS) $(HERC_DEFS)' > $@.tmp
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
 
@@ -105,8 +108,10 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	    awk -v overlay=$* -f tools/scene-quads.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.quads.c && \
 	    mv $(BUILD_DIR)/dso/$*.quads.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
-	@awk -f tools/direct_calls.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.direct.c && \
-	    mv $(BUILD_DIR)/dso/$*.direct.c $(BUILD_DIR)/dso/$*.r.c
+	@if [ "$(DIRECT_CALLS)" != "0" ]; then \
+	    awk -f tools/direct_calls.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.direct.c && \
+	    mv $(BUILD_DIR)/dso/$*.direct.c $(BUILD_DIR)/dso/$*.r.c; \
+	fi
 	@awk -f tools/local_regs.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.local.c && \
 	    mv $(BUILD_DIR)/dso/$*.local.c $(BUILD_DIR)/dso/$*.r.c
 	$(N64_CC) $(N64_CFLAGS) -G 0 -DN64_DSO -c $(BUILD_DIR)/dso/$*.r.c -o $@

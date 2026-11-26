@@ -104,6 +104,7 @@ static uint32_t pf_geo_seen[3][512], pf_geo_fit[3], pf_geo_req; static uint32_t 
 static uint64_t pf_fmt_t[3]; static uint32_t pf_fmt_px[3], pf_fmt_n[3];
 static uint64_t pf_mode_t, pf_texup_t, pf_tlutup_t, pf_tri_t, pf_clip_t;
 static uint32_t pf_ot_native, pf_ot_guest;
+static uint32_t pf_quads, pf_quad_axis, pf_quad_axis_flat;
 #endif
 #ifdef HERC_NATIVE_OT_CHECK
 static uint32_t s_ot_check_total = 0;
@@ -467,6 +468,9 @@ void psyq_present_frame(void) {
             debugf("[PROF] ot/quadro: nativo=%lu guest=%lu (10q: nativo=%lu guest=%lu)\n",
                    (unsigned long)(pf_ot_native / 10u), (unsigned long)(pf_ot_guest / 10u),
                    (unsigned long)pf_ot_native, (unsigned long)pf_ot_guest);
+            debugf("[PROF] quads nativos/quadro=%lu alinhados=%lu (sem gouraud=%lu)\n",
+                   (unsigned long)(pf_quads / 10u), (unsigned long)(pf_quad_axis / 10u), (unsigned long)(pf_quad_axis_flat / 10u));
+            pf_quads = pf_quad_axis = pf_quad_axis_flat = 0;
             pf_ot_native = pf_ot_guest = 0;
             debugf("[PROF] paginas: CI4=%08lX CI8=%08lX 15bpp=%08lX | paleta miss=%lu hit=%lu\n", (unsigned long)pf_pagemask[0], (unsigned long)pf_pagemask[1], (unsigned long)pf_pagemask[2], (unsigned long)pf_pmiss, (unsigned long)pf_phit);
             debugf("[PROF] emissao: modo=%lums(%lu) tlut=%lums(%lu) tex=%lums(%lu) tri=%lums\n", PF_MS(pf_mode_t), (unsigned long)pf_modeset, PF_MS(pf_tlutup_t), (unsigned long)pf_tlutup, PF_MS(pf_texup_t), (unsigned long)pf_texup, PF_MS(pf_tri_t));
@@ -516,6 +520,25 @@ void psyq_present_frame(void) {
         vi_debug_dump(1);
     }
     s_frame_counter++;
+#ifdef HERC_FPSLOG
+    {   /* Janela de 100 quadros do jogo: o roteiro de teste e indexado por este contador. */
+        extern int herc_vbl_count(void);
+        static uint32_t ft_ticks, ft_presented;
+        static int ft_vbl;
+        ft_presented += submitted;
+        if ((s_frame_counter % 100u) == 0u) {
+            uint32_t now = timer_ticks();
+            int vbl = herc_vbl_count();
+            if (ft_ticks)
+                debugf("[FT] q=%lu us=%lu apres=%lu vbl=%d\n", (unsigned long)s_frame_counter,
+                       (unsigned long)((uint64_t)(now - ft_ticks) * 10000u / TICKS_PER_SECOND),
+                       (unsigned long)ft_presented, vbl - ft_vbl);
+            ft_ticks = now;
+            ft_vbl = vbl;
+            ft_presented = 0;
+        }
+    }
+#endif
 #ifdef HERC_TEX_QUEUE_AUDIT
     if ((s_frame_counter & 255u) == 0u)
         debugf("[TMEM] late reads: textures=%lu palettes=%lu at frame %lu\n",
@@ -2171,6 +2194,14 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
 #ifdef HERC_PROF
     uint64_t pf_t0 = (uint64_t)timer_ticks();
     pf_poly++;
+    if (is_quad) {
+        /* FT4 em ordem Z (0 1 / 2 3) com bordas e UV alinhadas: cabe num retangulo texturizado */
+        const bool axis = np->y[0] == np->y[1] && np->y[2] == np->y[3] && np->x[0] == np->x[2] && np->x[1] == np->x[3] &&
+                          np->v[0] == np->v[1] && np->v[2] == np->v[3] && np->u[0] == np->u[2] && np->u[1] == np->u[3];
+        pf_quad_axis += axis;
+        pf_quad_axis_flat += axis && !is_gouraud;
+        pf_quads++;
+    }
 #endif
     int16_t adj_px[4], adj_py[4];
     const int16_t *px = e->px;

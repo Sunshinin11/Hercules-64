@@ -20,7 +20,9 @@ def main():
     for m in re.finditer(r'\[SHOT_START:(\d+):(\d+)x(\d+)\](.*?)\[SHOT_END:\1\]', text, re.S):
         w, h = int(m.group(2)), int(m.group(3))
         rgb = bytearray()
-        payload = re.sub(r'\s+', '', m.group(4))
+        # O pulso do VI (interrupcao) pode escrever no meio de uma linha de dados: remove as linhas dele.
+        body = re.sub(r'\[VI\][^\n]*\n|\[pad[^\n]*\n|VI WARNING[^\n]*\n', '', m.group(4))
+        payload = re.sub(r'\s+', '', body)
         for run, val in re.findall(r'(\d+)\*([0-9A-Fa-f]{4})', payload):
             v = int(val, 16)
             px = bytes((((v >> 11) & 31) * 255 // 31, ((v >> 6) & 31) * 255 // 31, ((v >> 1) & 31) * 255 // 31))

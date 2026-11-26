@@ -341,6 +341,27 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - A janela LZ4 de 32 KiB reduz o pacote de 27.969.920 para 26.906.960 bytes. A descompressão dos 1.341 blocos das duas versões produziu os mesmos 43.931.648 bytes do disco.
 - O índice passa a validar os limites e tamanhos de cada bloco antes da primeira leitura. O loader associa os executáveis à entrada do cartucho após conferir o cabeçalho e a realocação. O ares confirmou o caminho por origem para TITLE e ENGINE1 e carregou a primeira fase. A tabela gerada também carrega os endereços e tamanhos de cada overlay. O ares confirmou OV1 pela origem do cartucho após a realocação de 53.808 bytes, alinhada a partir dos 53.806 bytes do arquivo. A segunda fase confirmou ENGINE3 e OV2 pela mesma origem.
 
+### F4 – Quadriláteros do título e do ENGINE3 sem GTE
+
+- Os quatro produtores de quadriláteros (`800582C8`/`8005863C` no título, `80040E38`/`800411B8` no ENGINE3) calculam os quatro pontos em ponto fixo no VR4300 e gravam as coordenadas direto no pacote. Saíram 16 cargas de vértice, duas RTPT e duas RTPS por produtor. A câmera continua nos registradores de controle, que o código seguinte ainda lê.
+- A auditoria `-DHERC_GTE_TAINT` marca os resultados que o caminho nativo deixa de produzir e conta leituras posteriores antes de outra operação. Na fase 2 apareceram 118 leituras de SXY2 em `800437EC`: o laço desse produtor grava o último ponto da FIFO antes da primeira projeção. O caminho nativo passou a deixar a FIFO de tela como RTPT+RTPS deixariam (segundo, terceiro e quarto pontos). Com isso, 84.993 quadriláteros até o quadro 4300 da fase 2 tiveram zero leituras obsoletas.
+- Capturas da fase 2 (quadros 1250, 1700 e 2150) iguais pixel a pixel entre o caminho antigo e o nativo.
+- `tools/extract_shots.py` passou a remover as linhas do pulso do VI que caem no meio de uma captura.
+
+### Medição controlada 26/11 (mesmo roteiro, mesma instrumentação)
+
+- `-DHERC_FPSLOG` grava `[FT] q=N us=...`: média por chamada de VSync nos últimos 100 quadros do jogo, quadros apresentados e VBlanks. O roteiro é indexado pelo mesmo contador, então as janelas são comparáveis entre ROMs.
+- Base = HEAD com `engine1-prims.awk` de `f1f211d`; candidato = `8555bc7`. Ambos com `-DHERC_AUTOSTART -DHERC_FPSLOG -DHERC_GAMEPLAY_AUDIT`.
+
+| Trecho (quadros do jogo) | Base | Modelos nativos |
+|---|---:|---:|
+| Início da fase (1300–1900) | 10,07 FPS (99,3 ms) | 10,45 FPS (95,7 ms) |
+| Movimento (2000–2500) | 7,13 FPS (140,3 ms) | 7,05 FPS (141,8 ms) |
+| Depois do movimento (2600–7700) | 8,39 FPS (119,2 ms) | 8,64 FPS (115,7 ms) |
+
+- As diferenças (+3,8 %, −1 %, +3 %) estão dentro da variação de 10–20 % que só o layout já produz. Não há ganho atribuível à migração dos modelos.
+- Perfil exclusivo por função (`DIRECT_CALLS=0 -DHERC_PROF -DHERC_PROF_TOP=40`, trecho estável da fase 1): `80038414` com o `DrawOTag` ≈ 47 ms/quadro; `800459D4` (faces dos modelos) ≈ 30; `80045FA4` (culling) ≈ 12; `80046318` (projeção) ≈ 11; `80039014` ≈ 11; `80045284` ≈ 8. Os números incluem o custo do próprio perfil. São cerca de 206 objetos por quadro. O laço de faces já é C enxuto; o custo está no registro nativo, nas trocas de registradores das chamadas diretas e no desenho (~990 primitivas e ~1.850 triângulos por quadro).
+
 ## 7. Próximos passos
 
 1. F5c. A nova captura de 26/11 na primeira fase encontrou aproximadamente 670 polígonos nativos e cinco pacotes antigos por quadro antes de o jogador avançar. Após avançar, no quadro 2100, apareceram 415 FT4 (`2C`), três comandos `E1` e dois `E3`. As 6.598 escritas FT4 observadas foram atribuídas a `80039D34`, o produtor de modelos da fase. Essa amostra passou pelo começo da fase e pelo movimento automatizado. Os ganchos foram desativados no DSO do título para manter memória suficiente para os filmes. O perfil serve para localizar rotinas e tipos de pacote.
