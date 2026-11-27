@@ -207,6 +207,7 @@ static void trace_texture_payload(uint32_t address, int width, int height) {
     char line[257];
     unsigned used = 0;
     unsigned remaining = (unsigned)width * (unsigned)height;
+    disable_interrupts();   /* the VI pulse also writes to the log */
     while (remaining) {
         uint16_t word = n64_mem_read_u16(address);
         unsigned run = 1;
@@ -229,6 +230,7 @@ static void trace_texture_payload(uint32_t address, int width, int height) {
         remaining -= run;
     }
     trace_texture_literals(line, &used);
+    enable_interrupts();
 }
 #endif
 static void trace_texture_upload(const char *operation, uint32_t address,
@@ -1300,6 +1302,48 @@ static void draw_sprt(int16_t x0, int16_t y0, int16_t w, int16_t h, uint8_t u0, 
 #define draw_textured_poly draw_textured_poly_impl
 #define draw_sprt draw_sprt_impl
 #endif
+/* Drawing-state packets (DR_MODE/DR_TPAGE and DR_AREA/DR_OFFSET words). Used for
+ * PS1 packets in the ordering table and for the native records of the same packets. */
+static void apply_mode_packet(uint8_t code, const uint32_t *words, uint32_t len) {
+    if (code == 0xE1) {
+        /* DR_TPAGE */
+        s_prim_hist.dr_tpage++;
+        s_cur_drawenv.tpage = (uint16_t)(words[0] & 0x00FFFFFF);
+        return;
+    }
+    /* An ordering-table node can carry both halves of a draw-area update. */
+    for (uint32_t i = 0; i < len; i++) {
+        uint32_t word = words[i];
+        switch (word >> 24) {
+        case 0xE3: {
+            int right = s_cur_drawenv.clip.x + s_cur_drawenv.clip.w;
+            int bottom = s_cur_drawenv.clip.y + s_cur_drawenv.clip.h;
+            s_cur_drawenv.clip.x = word & 1023;
+            s_cur_drawenv.clip.y = (word >> 10) & 511;
+            s_cur_drawenv.clip.w = right - s_cur_drawenv.clip.x;
+            s_cur_drawenv.clip.h = bottom - s_cur_drawenv.clip.y;
+            s_prim_hist.dr_area++;
+            break;
+        }
+        case 0xE4:
+            s_cur_drawenv.clip.w = (word & 1023) + 1 - s_cur_drawenv.clip.x;
+            s_cur_drawenv.clip.h = ((word >> 10) & 511) + 1 - s_cur_drawenv.clip.y;
+            s_prim_hist.dr_area++;
+            break;
+        case 0xE5: {
+            int ox = word & 2047;
+            int oy = (word >> 11) & 2047;
+            s_cur_drawenv.ofs[0] = ox >= 1024 ? ox - 2048 : ox;
+            s_cur_drawenv.ofs[1] = oy >= 1024 ? oy - 2048 : oy;
+            s_prim_hist.dr_offset++;
+            break;
+        }
+        }
+    }
+    if (code == 0xE3 || code == 0xE4)
+        apply_draw_scissor(false);
+    s_drawenv_gen++;
+}
 static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
     /* SetDrawMove prefixes the VRAM copy command with a texture-cache flush. */
     if (code == 0x01 && len == 5) {
@@ -1320,46 +1364,11 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
 
     uint8_t type = code & 0xF0;
 
-    if (code == 0xE1) {
-        /* DR_TPAGE */
-        s_prim_hist.dr_tpage++;
-        uint32_t w1 = n64_mem_read_u32(p + 4);
-        s_cur_drawenv.tpage = (uint16_t)(w1 & 0x00FFFFFF);
-        return;
-    }
-    if (code >= 0xE2 && code <= 0xE5) {
-        /* An ordering-table node can carry both halves of a draw-area update. */
-        for (uint32_t i = 0; i < len; i++) {
-            uint32_t word = n64_mem_read_u32(p + 4 + i * 4);
-            switch (word >> 24) {
-            case 0xE3: {
-                int right = s_cur_drawenv.clip.x + s_cur_drawenv.clip.w;
-                int bottom = s_cur_drawenv.clip.y + s_cur_drawenv.clip.h;
-                s_cur_drawenv.clip.x = word & 1023;
-                s_cur_drawenv.clip.y = (word >> 10) & 511;
-                s_cur_drawenv.clip.w = right - s_cur_drawenv.clip.x;
-                s_cur_drawenv.clip.h = bottom - s_cur_drawenv.clip.y;
-                s_prim_hist.dr_area++;
-                break;
-            }
-            case 0xE4:
-                s_cur_drawenv.clip.w = (word & 1023) + 1 - s_cur_drawenv.clip.x;
-                s_cur_drawenv.clip.h = ((word >> 10) & 511) + 1 - s_cur_drawenv.clip.y;
-                s_prim_hist.dr_area++;
-                break;
-            case 0xE5: {
-                int ox = word & 2047;
-                int oy = (word >> 11) & 2047;
-                s_cur_drawenv.ofs[0] = ox >= 1024 ? ox - 2048 : ox;
-                s_cur_drawenv.ofs[1] = oy >= 1024 ? oy - 2048 : oy;
-                s_prim_hist.dr_offset++;
-                break;
-            }
-            }
-        }
-        if (code == 0xE3 || code == 0xE4)
-            apply_draw_scissor(false);
-        s_drawenv_gen++;
+    if (code >= 0xE1 && code <= 0xE5) {
+        uint32_t words[4] = {0};
+        uint32_t count = len > 4 ? 4 : len;
+        for (uint32_t i = 0; i < count; i++) words[i] = n64_mem_read_u32(p + 4 + i * 4);
+        apply_mode_packet(code, words, count);
         return;
     }
 
@@ -2156,6 +2165,61 @@ static inline int16_t native_ot_take(uint32_t ot_slot_addr) {
     return -1;
 }
 
+/* List head of the slot this record goes in front of. The key is what the slot holds
+ * now (the newest PS1 packet linked there, or the next ordering-table node). */
+static int16_t *native_ot_head_for(uint32_t ot_slot_addr, uint32_t *key_out) {
+    uint32_t key = n64_mem_read_u32(ot_slot_addr) & 0x001FFFFCu;
+    *key_out = key;
+    NativeOtRange *range = NULL;
+    int16_t *head_slot = native_ot_direct(key, &range);
+    if (head_slot) {
+        int32_t index = (int32_t)((key - range->base) >> 2);
+        if (index < range->lo) range->lo = index;
+        if (index > range->hi) range->hi = index;
+        return head_slot;
+    }
+    uint32_t h = native_ot_hash(key);
+    s_ot_present[h >> 5] |= 1u << (h & 31u);
+    while (s_ot_map[h].gen == s_ot_gen && s_ot_map[h].key != key) {
+        h = (h + 1u) & NATIVE_OT_HASH_MASK;
+    }
+    if (s_ot_map[h].gen != s_ot_gen) {
+        s_ot_map[h].key = key;
+        s_ot_map[h].gen = s_ot_gen;
+        s_ot_map[h].head = -1;
+    }
+    return &s_ot_map[h].head;
+}
+
+static inline void native_ot_link(int idx, int16_t *head_slot, uint32_t key) {
+    s_ot_next[idx] = *head_slot;
+    *head_slot = (int16_t)idx;
+    if (idx == 0) {
+        s_ot_min_key = key;
+        s_ot_max_key = key;
+    } else {
+        if (key < s_ot_min_key) s_ot_min_key = key;
+        if (key > s_ot_max_key) s_ot_max_key = key;
+    }
+}
+
+/* Drawing-state packets (DR_MODE, DR_AREA, DR_OFFSET) linked by AddPrim become native
+ * records applied at the same position of the ordering table. */
+#define NATIVE_MODE_RECORD 0xFEu
+static bool native_mode_push(uint32_t ot_slot_addr, uint8_t code, const uint32_t *words, uint32_t len) {
+    if (s_ot_count >= NATIVE_OT_POOL_SIZE || len == 0 || len > 4) return false;
+    uint32_t key;
+    int16_t *head_slot = native_ot_head_for(ot_slot_addr, &key);
+    int idx = s_ot_count++;
+    NativeOtEntry *e = &s_ot_pool[idx];
+    e->n_verts = NATIVE_MODE_RECORD;
+    e->code = code;
+    e->passes = (uint8_t)len;
+    e->full = -1;
+    for (uint32_t i = 0; i < len; i++) e->rgba[i] = words[i];
+    native_ot_link(idx, head_slot, key);
+    return true;
+}
 #ifdef HERC_PROF
 static bool native_ot_push_impl(uint32_t ot_slot_addr, const HercNativePrim *p);
 bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
@@ -2200,26 +2264,8 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
     /* Chave = o que o slot guardava agora (o pacote do guest mais novo ja ligado ou o proximo no da OT):
      * o registro e mais novo que esse no e mais velho que os ligados depois, entao DrawOTag o desenha
      * imediatamente antes desse no. Preserva a ordem exata entre pacotes nativos e do guest no mesmo slot. */
-    uint32_t key = n64_mem_read_u32(ot_slot_addr) & 0x001FFFFCu;
-    NativeOtRange *range = NULL;
-    int16_t *head_slot = native_ot_direct(key, &range);
-    if (head_slot) {
-        int32_t index = (int32_t)((key - range->base) >> 2);
-        if (index < range->lo) range->lo = index;
-        if (index > range->hi) range->hi = index;
-    } else {
-        uint32_t h = native_ot_hash(key);
-        s_ot_present[h >> 5] |= 1u << (h & 31u);
-        while (s_ot_map[h].gen == s_ot_gen && s_ot_map[h].key != key) {
-            h = (h + 1u) & NATIVE_OT_HASH_MASK;
-        }
-        if (s_ot_map[h].gen != s_ot_gen) {
-            s_ot_map[h].key = key;
-            s_ot_map[h].gen = s_ot_gen;
-            s_ot_map[h].head = -1;
-        }
-        head_slot = &s_ot_map[h].head;
-    }
+    uint32_t key;
+    int16_t *head_slot = native_ot_head_for(ot_slot_addr, &key);
 
     int idx = s_ot_count++;
     NativeOtEntry *e = &s_ot_pool[idx];
@@ -2273,15 +2319,7 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
         }
     }
 
-    s_ot_next[idx] = *head_slot;
-    *head_slot = (int16_t)idx;
-    if (idx == 0) {
-        s_ot_min_key = key;
-        s_ot_max_key = key;
-    } else {
-        if (key < s_ot_min_key) s_ot_min_key = key;
-        if (key > s_ot_max_key) s_ot_max_key = key;
-    }
+    native_ot_link(idx, head_slot, key);
 
 #ifdef HERC_NATIVE_OT_CHECK
     return false;
@@ -2291,6 +2329,11 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 }
 
 static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
+    if (e->n_verts == NATIVE_MODE_RECORD) {
+        psyq_ensure_rdpq_attached();
+        apply_mode_packet(e->code, e->rgba, e->passes);
+        return;
+    }
     const int n_verts = e->n_verts;
     if (n_verts == 0) {
         const HercNativePrim *np = &s_ot_full[e->full];
@@ -2893,8 +2936,8 @@ void herc_DrawOTag(CPUState* cpu) {
 #ifdef HERC_NATIVE_OT_CHECK
                 native_drawn += native_ot_check_slot(head, next);
 #else
-                native_draw_ctx_refresh(&draw_ctx);
                 for (int16_t idx = head; idx >= 0; idx = s_ot_next[idx]) {
+                    native_draw_ctx_refresh(&draw_ctx);   /* mode records change the drawing state */
                     draw_native_prim(&s_ot_pool[idx], &draw_ctx);
                     native_drawn++;
                 }
@@ -2923,8 +2966,8 @@ void herc_DrawOTag(CPUState* cpu) {
         /* registros cujo predecessor era o terminador da lista (slot mais baixo vazio) */
         int16_t head = native_ot_take(0x80FFFFFFu);
         if (head >= 0) {
-            native_draw_ctx_refresh(&draw_ctx);
             for (int16_t idx = head; idx >= 0; idx = s_ot_next[idx]) {
+                native_draw_ctx_refresh(&draw_ctx);
                 draw_native_prim(&s_ot_pool[idx], &draw_ctx);
                 native_drawn++;
             }
@@ -3013,6 +3056,20 @@ void herc_ClearOTagR(CPUState* cpu) {
 void herc_AddPrim(CPUState* cpu) {
     uint32_t ot = cpu->gpr[4];
     uint32_t p = cpu->gpr[5];
+#ifndef HERC_LEGACY_PACKETS
+    if (ot && p) {
+        uint8_t code = n64_mem_read_u8(p + 7);
+        uint32_t len = n64_mem_read_u32(p) >> 24;
+        if (code >= 0xE1 && code <= 0xE5 && len >= 1 && len <= 4) {
+            uint32_t words[4];
+            for (uint32_t i = 0; i < len; i++) words[i] = n64_mem_read_u32(p + 4 + i * 4);
+            if (native_mode_push(ot, code, words, len)) {
+                cpu->gpr[2] = 0;
+                return;
+            }
+        }
+    }
+#endif
     if (ot && p) {
         uint32_t head = n64_mem_read_u32(ot);
         uint32_t prim_tag = n64_mem_read_u32(p);
