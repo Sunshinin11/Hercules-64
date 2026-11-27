@@ -170,10 +170,35 @@ static inline void herc_native_ft4_emit(uint32_t pkt, uint32_t slot, uint32_t co
     n64_mem_write_u32(slot, pkt & 0x00FFFFFFu);
 }
 
+static inline bool herc_native_mesh_gt4_coded(uint32_t xy0, uint32_t xy1, uint32_t xy2, uint32_t v3_ptr,
+                                              uint32_t flags, uint32_t v0_ptr, uint32_t p,
+                                              uint32_t v1_ptr, uint32_t v2_ptr, uint32_t face_ptr,
+                                              uint32_t clut_hi, uint32_t tpl_base, uint32_t ot_base,
+                                              bool keep_color_code);
+
+/* engine1 800459D4: the code byte keeps the bits of the first vertex color word. */
 static inline bool herc_native_mesh_gt4(uint32_t xy0, uint32_t xy1, uint32_t xy2, uint32_t v3_ptr,
                                         uint32_t flags, uint32_t v0_ptr, uint32_t p,
                                         uint32_t v1_ptr, uint32_t v2_ptr, uint32_t face_ptr,
                                         uint32_t clut_hi, uint32_t tpl_base, uint32_t ot_base) {
+    return herc_native_mesh_gt4_coded(xy0, xy1, xy2, v3_ptr, flags, v0_ptr, p, v1_ptr, v2_ptr, face_ptr,
+                                      clut_hi, tpl_base, ot_base, true);
+}
+
+/* engine3 80042730: the code byte is written as 0x3C, or 0x3E when semi-transparent. */
+static inline bool herc_native_mesh_gt4_plain(uint32_t xy0, uint32_t xy1, uint32_t xy2, uint32_t v3_ptr,
+                                              uint32_t flags, uint32_t v0_ptr, uint32_t p,
+                                              uint32_t v1_ptr, uint32_t v2_ptr, uint32_t face_ptr,
+                                              uint32_t clut_hi, uint32_t tpl_base, uint32_t ot_base) {
+    return herc_native_mesh_gt4_coded(xy0, xy1, xy2, v3_ptr, flags, v0_ptr, p, v1_ptr, v2_ptr, face_ptr,
+                                      clut_hi, tpl_base, ot_base, false);
+}
+
+static inline bool herc_native_mesh_gt4_coded(uint32_t xy0, uint32_t xy1, uint32_t xy2, uint32_t v3_ptr,
+                                              uint32_t flags, uint32_t v0_ptr, uint32_t p,
+                                              uint32_t v1_ptr, uint32_t v2_ptr, uint32_t face_ptr,
+                                              uint32_t clut_hi, uint32_t tpl_base, uint32_t ot_base,
+                                              bool keep_color_code) {
     uint32_t xy3 = n64_mem_read_u32(v3_ptr);
     uint32_t c0 = n64_mem_read_u32(v0_ptr + 4);
     uint32_t c1 = n64_mem_read_u32(v1_ptr + 4);
@@ -183,7 +208,7 @@ static inline bool herc_native_mesh_gt4(uint32_t xy0, uint32_t xy1, uint32_t xy2
     uint32_t ot_slot = ot_base - ((w1 >> 24) << 2);
 
     HercNativePrim prim;
-    prim.code = (uint8_t)((c0 >> 24) | 0x3Cu | ((flags & 0x20u) >> 4));
+    prim.code = (uint8_t)((keep_color_code ? (c0 >> 24) : 0u) | 0x3Cu | ((flags & 0x20u) >> 4));
     prim.colors[0][0] = (uint8_t)c0; prim.colors[0][1] = (uint8_t)(c0 >> 8); prim.colors[0][2] = (uint8_t)(c0 >> 16);
     prim.colors[1][0] = (uint8_t)c1; prim.colors[1][1] = (uint8_t)(c1 >> 8); prim.colors[1][2] = (uint8_t)(c1 >> 16);
     prim.colors[2][0] = (uint8_t)c2; prim.colors[2][1] = (uint8_t)(c2 >> 8); prim.colors[2][2] = (uint8_t)(c2 >> 16);

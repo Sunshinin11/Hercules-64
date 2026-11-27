@@ -45,8 +45,8 @@ int main(void) {
     HLOG("Disney's Hercules N64 Native Port (SCES-00891)\n");
     HLOG("========================================\n\n");
 
-#ifdef HERC_PROF
-    {   /* microbenchmark da GTE nativa (valores plausiveis; mede ciclos reais por chamada) */
+#if defined(HERC_PROF) && defined(HERC_GTE_OPERATIONS)
+    {   /* microbenchmark da GTE emulada (so nas builds de comparacao) (valores plausiveis; mede ciclos reais por chamada) */
         extern void n64_gte_rtps(void); extern uint32_t n64_gte_read_data(uint32_t); extern void n64_gte_write_data(uint32_t, uint32_t);
         n64_gte_init();
         for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) g_gte.RT[i][j] = (i == j) ? 0x1000 : 0;

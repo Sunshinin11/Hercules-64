@@ -21,7 +21,9 @@ def main():
         w, h = int(m.group(2)), int(m.group(3))
         rgb = bytearray()
         # O pulso do VI (interrupcao) pode escrever no meio de uma linha de dados: remove as linhas dele.
-        body = re.sub(r'\[VI\][^\n]*\n|\[pad[^\n]*\n|VI WARNING[^\n]*\n', '', m.group(4))
+        # Remove as mensagens que a interrupcao do VI e o emulador escrevem no meio do bloco.
+        body = re.sub(r'\[(VI|pad|FPS|FT|HB)\b[^\n]*\n?|VI WARNING: [^\n]*?period: \d+\n?|CPU JIT: flushing all blocks\n?',
+                      '', m.group(4))
         payload = re.sub(r'\s+', '', body)
         for run, val in re.findall(r'(\d+)\*([0-9A-Fa-f]{4})', payload):
             v = int(val, 16)

@@ -360,6 +360,18 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Capturas com `-DHERC_FIXED_VBL`, caminho anterior (`NATIVE_GTE=0`, já com a tabela inicializada) × nativo: fase 1 nos quadros 1500, 2200 e 3000 e fase 2 nos quadros 1250, 1700 e 2150, todas iguais pixel a pixel.
 - A/B de tempo com o mesmo estado de jogo (VBlank fixo): fase 1 entre 0 % e 3 % mais rápida; fase 2 cerca de 4,5 % mais rápida (201 contra 210 ms por quadro no início, 255 contra 266 depois). A diferença fica dentro da variação por layout.
 
+### F5c (8) – Malhas e quadriláteros do ENGINE3 e do título na lista nativa
+
+- Antes, a fase 2 desenhava 0 primitivas nativas e 841 pacotes PS1 por quadro (todos FT4).
+- `tools/engine3-prims.awk`: as faces FT4 e GT4 da malha `80042730` vão para a lista nativa, com os registradores desta imagem. O GT4 do ENGINE3 grava o código exatamente como 0x3C/0x3E (`herc_native_mesh_gt4_plain`).
+- `tools/scene-quads.awk`: os quatro produtores de quadriláteros do título e do ENGINE3 capturam UV, cor, página, CLUT e os quatro pontos, e chamam `herc_native_ft4_emit` com o quarto vértice. O pacote só é escrito se o pool encher.
+- `-DHERC_LEGACY_PACKETS` volta aos pacotes PS1 nesses produtores, para comparação.
+- Entradas da lista nativa mais compactas: a primitiva inteira só fica guardada para sprites e polígonos que cruzam blocos de textura. O registro caiu de 24 para 16 µs por primitiva (medido com `HERC_PROF`). O custo é dominado pelos acessos à memória.
+- Fase 2 com perfil, quadros 1300–2400: 537 primitivas nativas e 270 pacotes PS1 por quadro. Desenho em 88,0 ms contra 92,1 ms com pacotes; quadro em 214 contra 210 ms, dentro da variação.
+- Capturas com VBlank fixo iguais pixel a pixel: título (300, 900) e fase 2 (1250, 1700, 2150) contra a variante com pacotes PS1; fase 1 (1500, 2200, 3000) contra a referência aprovada.
+- Restam na fase 2 os produtores `80041BC8`, `80040708` e `8003C228`.
+- `tools/extract_shots.py` e a captura no ROM: as interrupções ficam desligadas durante o despejo, para que o pulso do VI não corte os dados.
+
 ### Ferramentas de comparação
 
 - `-DHERC_FIXED_VBL`: o jogo vê um número fixo de VBlanks por VSync. O estado num dado quadro deixa de depender da velocidade da build. A "dependência de layout" registrada na F5c era, na verdade, dependência de tempo: com VBlank fixo, 5.000 bytes de enchimento no bss e 6 ms de atraso por quadro não mudam nenhum pixel.
