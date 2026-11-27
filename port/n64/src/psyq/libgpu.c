@@ -1999,7 +1999,7 @@ typedef struct {
     uint8_t single_block;
     uint8_t shaded;
     /* Fields the single-block draw needs. Sprites and polygons that cross texture
-     * blocks keep the whole primitive in s_ot_full (index ull, else -1). */
+     * blocks keep the whole primitive in s_ot_full (index full, else -1). */
     uint16_t tpage, clut;
     uint8_t code, n_verts;
     uint8_t col[3];
@@ -2056,6 +2056,50 @@ static inline void native_draw_ctx_refresh(NativeDrawCtx *ctx) {
     }
 }
 
+/* Ordering tables registered by ClearOTag/ClearOTagR. A key inside one of them (the
+ * usual case: the slot still holds its link to the next slot) indexes its list head
+ * directly; keys of PS1 packets already linked into a slot use the hash table. */
+#define NATIVE_OT_RANGES 4
+typedef struct {
+    uint32_t base, size;   /* bytes, guest physical addresses */
+    int16_t *heads;
+    int32_t lo, hi;        /* used head indexes since the last reset */
+} NativeOtRange;
+static NativeOtRange s_ot_ranges[NATIVE_OT_RANGES];
+static int s_ot_range_count = 0, s_ot_range_next = 0;
+
+static inline int16_t *native_ot_direct(uint32_t key, NativeOtRange **range_out) {
+    for (int i = 0; i < s_ot_range_count; i++) {
+        NativeOtRange *r = &s_ot_ranges[i];
+        if (key - r->base < r->size) {
+            *range_out = r;
+            return &r->heads[(key - r->base) >> 2];
+        }
+    }
+    return NULL;
+}
+
+static void native_ot_register_range(uint32_t ot, int32_t n) {
+    uint32_t base = ot & 0x001FFFFCu, size = (uint32_t)n * 4u;
+    for (int i = 0; i < s_ot_range_count; i++)
+        if (s_ot_ranges[i].base == base && s_ot_ranges[i].size == size) return;
+    NativeOtRange *r;
+    if (s_ot_range_count < NATIVE_OT_RANGES) {
+        r = &s_ot_ranges[s_ot_range_count++];
+    } else {
+        r = &s_ot_ranges[s_ot_range_next];
+        s_ot_range_next = (s_ot_range_next + 1) % NATIVE_OT_RANGES;
+        free(r->heads);
+    }
+    r->heads = malloc(size / 2u);
+    if (!r->heads) { r->size = 0; return; }
+    memset(r->heads, 0xFF, size / 2u);
+    r->base = base;
+    r->size = size;
+    r->lo = INT32_MAX;
+    r->hi = -1;
+}
+
 static inline uint32_t native_ot_hash(uint32_t key) {
     return (((key >> 2) * 2654435761u) >> 20) & NATIVE_OT_HASH_MASK;
 }
@@ -2064,6 +2108,13 @@ static void native_ot_reset(void) {
     if (s_ot_count == 0) return;
     s_ot_count = 0;
     s_ot_full_count = 0;
+    for (int i = 0; i < s_ot_range_count; i++) {
+        NativeOtRange *r = &s_ot_ranges[i];
+        if (r->hi >= r->lo)
+            memset(&r->heads[r->lo], 0xFF, (size_t)(r->hi - r->lo + 1) * sizeof(int16_t));
+        r->lo = INT32_MAX;
+        r->hi = -1;
+    }
     s_ot_min_key = 0;
     s_ot_max_key = 0;
     memset(s_ot_present, 0, sizeof(s_ot_present));
@@ -2085,6 +2136,13 @@ static inline void native_ot_clear_range(uint32_t ot, int32_t n) {
 static inline int16_t native_ot_take(uint32_t ot_slot_addr) {
     uint32_t key = ot_slot_addr & 0x001FFFFCu;
     if (key < s_ot_min_key || key > s_ot_max_key) return -1;
+    NativeOtRange *range;
+    int16_t *direct = native_ot_direct(key, &range);
+    if (direct) {
+        int16_t head = *direct;
+        *direct = -1;
+        return head;
+    }
     uint32_t h = native_ot_hash(key);
     if ((s_ot_present[h >> 5] & (1u << (h & 31u))) == 0u) return -1;
     while (s_ot_map[h].gen == s_ot_gen) {
@@ -2143,15 +2201,24 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
      * o registro e mais novo que esse no e mais velho que os ligados depois, entao DrawOTag o desenha
      * imediatamente antes desse no. Preserva a ordem exata entre pacotes nativos e do guest no mesmo slot. */
     uint32_t key = n64_mem_read_u32(ot_slot_addr) & 0x001FFFFCu;
-    uint32_t h = native_ot_hash(key);
-    s_ot_present[h >> 5] |= 1u << (h & 31u);
-    while (s_ot_map[h].gen == s_ot_gen && s_ot_map[h].key != key) {
-        h = (h + 1u) & NATIVE_OT_HASH_MASK;
-    }
-    if (s_ot_map[h].gen != s_ot_gen) {
-        s_ot_map[h].key = key;
-        s_ot_map[h].gen = s_ot_gen;
-        s_ot_map[h].head = -1;
+    NativeOtRange *range = NULL;
+    int16_t *head_slot = native_ot_direct(key, &range);
+    if (head_slot) {
+        int32_t index = (int32_t)((key - range->base) >> 2);
+        if (index < range->lo) range->lo = index;
+        if (index > range->hi) range->hi = index;
+    } else {
+        uint32_t h = native_ot_hash(key);
+        s_ot_present[h >> 5] |= 1u << (h & 31u);
+        while (s_ot_map[h].gen == s_ot_gen && s_ot_map[h].key != key) {
+            h = (h + 1u) & NATIVE_OT_HASH_MASK;
+        }
+        if (s_ot_map[h].gen != s_ot_gen) {
+            s_ot_map[h].key = key;
+            s_ot_map[h].gen = s_ot_gen;
+            s_ot_map[h].head = -1;
+        }
+        head_slot = &s_ot_map[h].head;
     }
 
     int idx = s_ot_count++;
@@ -2206,8 +2273,8 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
         }
     }
 
-    s_ot_next[idx] = s_ot_map[h].head;
-    s_ot_map[h].head = (int16_t)idx;
+    s_ot_next[idx] = *head_slot;
+    *head_slot = (int16_t)idx;
     if (idx == 0) {
         s_ot_min_key = key;
         s_ot_max_key = key;
@@ -2919,6 +2986,7 @@ void herc_ClearOTag(CPUState* cpu) {
     uint32_t ot = cpu->gpr[4];
     int32_t n = (int32_t)cpu->gpr[5];
     native_ot_clear_range(ot, n);
+    if (ot && n > 0) native_ot_register_range(ot, n);
     if (ot && n > 0) {
         for (int i = 0; i < n - 1; i++) {
             n64_mem_write_u32(ot + i * 4, (ot + (i + 1) * 4) & 0x00FFFFFF);
@@ -2932,6 +3000,7 @@ void herc_ClearOTagR(CPUState* cpu) {
     uint32_t ot = cpu->gpr[4];
     int32_t n = (int32_t)cpu->gpr[5];
     native_ot_clear_range(ot, n);
+    if (ot && n > 0) native_ot_register_range(ot, n);
     if (ot && n > 0) {
         n64_mem_write_u32(ot, 0x00FFFFFF);
         for (int i = 1; i < n; i++) {
