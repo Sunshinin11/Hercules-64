@@ -520,6 +520,24 @@ void psyq_present_frame(void) {
         vi_debug_dump(1);
     }
     s_frame_counter++;
+#ifdef HERC_RAM_HASH
+    /* Test only (with -DHERC_FIXED_VBL): hash of the game RAM in 64 KiB blocks, to find
+     * where two builds start to diverge. HERC_RAM_HASH=first,last,step (game frames). */
+    {
+        static const uint32_t range[3] = { HERC_RAM_HASH };
+        if (s_frame_counter >= range[0] && s_frame_counter <= range[1] &&
+            (s_frame_counter - range[0]) % range[2] == 0) {
+            debugf("[HASH %lu]", (unsigned long)s_frame_counter);
+            for (unsigned block = 0; block < 32; ++block) {
+                const uint32_t *words = &g_n64_ram[block * 16384u];
+                uint32_t h = 2166136261u;
+                for (unsigned i = 0; i < 16384u; ++i) h = (h ^ words[i]) * 16777619u;
+                debugf(" %08lx", (unsigned long)h);
+            }
+            debugf("\n");
+        }
+    }
+#endif
 #ifdef HERC_FPSLOG
     {   /* Janela de 100 quadros do jogo: o roteiro de teste e indexado por este contador. */
         extern int herc_vbl_count(void);

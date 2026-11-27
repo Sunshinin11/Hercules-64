@@ -14,6 +14,15 @@ void herc_load_object_camera(ObjectCamera *camera);
 uint32_t herc_project_object_vertex(const ObjectCamera *camera, int x, int y, int z);
 void herc_project_object_origin(CPUState *cpu, bool rebase);
 uint32_t herc_project_scene_point(uint32_t address);
+/* Fixed-point RTPS replacements (tools/gte-rtps.awk): screen point returned, depth
+ * in *depth, both also kept in the screen and depth FIFOs. */
+uint32_t herc_gte_rtps_point(uint32_t xy, uint32_t z, uint16_t *depth);
+uint32_t herc_gte_rtps_v0(uint16_t *depth);
+void herc_gte_rtpt_words(uint32_t xy0, uint32_t z0, uint32_t xy1, uint32_t z1, uint32_t xy2, uint32_t z2);
+void herc_gte_rtpt_v(void);
+void herc_gte_nclip_fifo(void);
+void herc_gte_mvmva_words(uint32_t xy, uint32_t z);
+void herc_gte_mvmva_v0(void);
 /* The engine3 point loops (800437EC) store the screen FIFO's last entry before their
  * first projection, so they may consume the last point of the previous quad. Leave
  * the FIFO as RTPT + RTPS would: the second, third and fourth points. */
@@ -27,6 +36,8 @@ void herc_scene_quad_audit(uint32_t projected, uint32_t legacy);
 #endif
 #ifdef HERC_GTE_TAINT
 void herc_gte_taint_mark(void);
+void herc_gte_taint_mark_mask(uint64_t registers);
+void herc_gte_taint_clear(uint64_t registers);
 #endif
 
 /* Signed double area in screen coordinates. Use modulo 2^32 for the

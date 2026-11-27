@@ -15,6 +15,15 @@ N64_MKDFS_ROOT = filesystem
 
 # Profiling builds can set DIRECT_CALLS=0 so the dispatcher times each function on its own.
 DIRECT_CALLS ?= 1
+# A/B builds can set NATIVE_GTE=0 to keep the previous projection calls in the images.
+NATIVE_GTE ?= 1
+# Finer switches for bisection: whole native functions and the per-operation rewrite.
+NATIVE_POINTS ?= $(NATIVE_GTE)
+NATIVE_OPS ?= $(NATIVE_GTE)
+NATIVE_IMAGES ?= overlays_title overlays_engine1 overlays_engine3
+ifneq ($(NATIVE_OPS),1)
+override HERC_DEFS += -DHERC_LEGACY_GTE
+endif
 
 # Trace dispatch flag (0 = off by default, 1 = on)
 N64_TRACE_DISPATCH ?= 0
@@ -60,7 +69,7 @@ ALL_OBJS  := $(SRC_OBJS) $(PSYQ_OBJS) $(BASE_GEN_OBJS)
 $(ALL_OBJS) $(DSO_OBJS): $(BUILD_DIR)/herc-build.flags
 $(BUILD_DIR)/herc-build.flags: FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' '$(N64_TRACE_DISPATCH) $(DIRECT_CALLS) $(HERC_DEFS)' > $@.tmp
+	@printf '%s\n' '$(N64_TRACE_DISPATCH) $(DIRECT_CALLS) $(NATIVE_POINTS) $(NATIVE_OPS) $(NATIVE_IMAGES) $(NATIVE_ONLY) $(HERC_DEFS)' > $@.tmp
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
 
@@ -82,6 +91,7 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 # Objetos dos DSOs: compilados com -G 0 -DN64_DSO e cpu restrict.
 # Aplica ferramentas awk e sed de projecao nativa (engine1), chamadas diretas e registradores locais (todos).
 $(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk tools/engine1-prims.awk include/herc_native_mesh.h
+$(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine1.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/native-points.awk tools/gte-rtps.awk
 
 $(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk tools/title-test-level.awk include/herc_movies.h
 $(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/scene-faces.awk tools/scene-quads.awk include/herc_native_mesh.h
@@ -107,6 +117,14 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	    mv $(BUILD_DIR)/dso/$*.faces.c $(BUILD_DIR)/dso/$*.r.c && \
 	    awk -v overlay=$* -f tools/scene-quads.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.quads.c && \
 	    mv $(BUILD_DIR)/dso/$*.quads.c $(BUILD_DIR)/dso/$*.r.c; \
+	fi
+	@if [ "$(NATIVE_POINTS)" != "0" ] && { [ "$*" = "overlays_title" ] || [ "$*" = "overlays_engine1" ] || [ "$*" = "overlays_engine3" ]; }; then \
+	    awk -v overlay=$* -f tools/native-points.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.points.c && \
+	    mv $(BUILD_DIR)/dso/$*.points.c $(BUILD_DIR)/dso/$*.r.c; \
+	fi
+	@if [ "$(NATIVE_OPS)" != "0" ] && echo " $(NATIVE_IMAGES) " | grep -q " $* "; then \
+	    awk -v only=$(NATIVE_ONLY) -f tools/gte-rtps.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.rtps.c && \
+	    mv $(BUILD_DIR)/dso/$*.rtps.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
 	@if [ "$(DIRECT_CALLS)" != "0" ]; then \
 	    awk -f tools/direct_calls.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.direct.c && \

@@ -282,6 +282,20 @@ void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
             { static uint32_t last = 0xFFFFFFFFu; uint32_t cur = n64_mem_read_u32(0x80035FB8); if (cur != last) { debugf("[WIPE] 35FB8 %08lX -> %08lX at pc=%08lX ra=%08lX ring:", (unsigned long)last, (unsigned long)cur, (unsigned long)pc, (unsigned long)cpu->gpr[31]); for (int k = 12; k >= 1; k--) debugf(" %08lX", (unsigned long)g_herc_pcring[(g_herc_pcring_i - k) & 31]); debugf("\n"); last = cur; } }
         }
 #endif
+#ifdef HERC_WATCH
+        {   /* Test only: report the function that last changed one guest word. */
+            static uint32_t watch_prev, watch_prev_pc, watch_hits;
+            uint32_t value = n64_mem_read_u32(HERC_WATCH);
+            if (value != watch_prev && watch_hits < 200) {
+                extern uint32_t psyq_get_frame_counter(void);
+                debugf("[WATCH q=%lu] %08lx -> %08lx depois de %08lx\n", (unsigned long)psyq_get_frame_counter(),
+                       (unsigned long)watch_prev, (unsigned long)value, (unsigned long)watch_prev_pc);
+                watch_hits++;
+            }
+            watch_prev = value;
+            watch_prev_pc = pc;
+        }
+#endif
         if (__builtin_expect(s_engine_region_dirty || s_overlay_region_dirty, 0)) {
             n64_check_dirty_images(pc);
         }

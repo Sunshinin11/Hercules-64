@@ -348,6 +348,25 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Capturas da fase 2 (quadros 1250, 1700 e 2150) iguais pixel a pixel entre o caminho antigo e o nativo.
 - `tools/extract_shots.py` passou a remover as linhas do pulso do VI que caem no meio de uma captura.
 
+### F4 – Nenhuma operação da GTE emulada na ROM normal
+
+- Quatro famílias de projeção presentes nas três imagens viraram C nativo inteiro (`src/native_hot.c`, instaladas na tabela de despacho por `tools/native-points.awk`): lista de vértices compactados, lista indexada, ponto de objeto e ponto em círculo. Os registradores de saída, o LO/HI e as escritas na pilha seguem o código original.
+- `tools/gte-rtps.awk` troca as demais operações por chamadas nativas em ponto fixo: título 8 RTPS; ENGINE3 30 RTPS e 1 MVMVA; ENGINE1 31 RTPS, 2 RTPT e 2 NCLIP. Quando as cargas do vértice vêm logo antes da operação, elas viram argumentos da chamada (128 cargas removidas). As leituras do ponto e da profundidade no mesmo bloco usam o valor devolvido.
+- Os registradores continuam como estado compartilhado: a câmera nos registradores de controle; a FIFO de tela e de profundidade, MAC1–3 e IR1–3 do último ponto, porque `800437EC` e `8003A4D8` (ENGINE3) os leem depois. MAC0/IR0 (profundidade para neblina) e FLAG não são mais produzidos.
+- As operações emuladas de `gte.c` só são compiladas com `NATIVE_GTE=0` (comparação) ou nas auditorias. O ELF normal não tem mais `n64_gte_rtps/rtpt/nclip/mvmva`; os DSOs importam só `n64_gte_read_data`, `n64_gte_write_data` e `n64_gte_write_ctrl`.
+- Auditoria de valor (`-DHERC_NATIVE_GTE_AUDIT`, operação antiga e nova lado a lado): fase 1 com 417.793 pontos e 165.889 áreas, fase 2 com 1.388.545 pontos, zero divergências. A MVMVA (`0x4A480012`, RT·V0+TR) não foi exercitada nesses roteiros.
+- Auditoria de dependência (`-DHERC_GTE_TAINT`): fase 1 com 321.537 operações até o quadro 5700 e fase 2 com 1.556.481 até o quadro 2600, zero leituras de resultados não produzidos.
+- **Defeito antigo encontrado:** `n64_gte_init()` só rodava na build de perfil. O caminho rápido da RTPS emulada dividia com a tabela de recíprocos vazia até algo inicializá-la, e as projeções saíam deslocadas em até ~5 px (ex.: x 0x1F3 em vez de 0x1F8, conferido pela fórmula). Isso aparecia como diferença de imagem na fase 1. O boot agora inicializa a tabela.
+- Capturas com `-DHERC_FIXED_VBL`, caminho anterior (`NATIVE_GTE=0`, já com a tabela inicializada) × nativo: fase 1 nos quadros 1500, 2200 e 3000 e fase 2 nos quadros 1250, 1700 e 2150, todas iguais pixel a pixel.
+- A/B de tempo com o mesmo estado de jogo (VBlank fixo): fase 1 entre 0 % e 3 % mais rápida; fase 2 cerca de 4,5 % mais rápida (201 contra 210 ms por quadro no início, 255 contra 266 depois). A diferença fica dentro da variação por layout.
+
+### Ferramentas de comparação
+
+- `-DHERC_FIXED_VBL`: o jogo vê um número fixo de VBlanks por VSync. O estado num dado quadro deixa de depender da velocidade da build. A "dependência de layout" registrada na F5c era, na verdade, dependência de tempo: com VBlank fixo, 5.000 bytes de enchimento no bss e 6 ms de atraso por quadro não mudam nenhum pixel.
+- `-DHERC_RAM_HASH=primeiro,último,passo`: hash da RAM do jogo em blocos de 64 KiB, para achar o quadro e a região onde duas builds divergem.
+- `-DHERC_WATCH=endereço` (com `DIRECT_CALLS=0`): mostra qual função alterou uma palavra da RAM do jogo.
+- `NATIVE_GTE`, `NATIVE_POINTS`, `NATIVE_OPS`, `NATIVE_IMAGES` e `NATIVE_ONLY` permitem fazer bisseção da migração da GTE por etapa, por imagem e por função.
+
 ### Medição controlada 26/11 (mesmo roteiro, mesma instrumentação)
 
 - `-DHERC_FPSLOG` grava `[FT] q=N us=...`: média por chamada de VSync nos últimos 100 quadros do jogo, quadros apresentados e VBlanks. O roteiro é indexado pelo mesmo contador, então as janelas são comparáveis entre ROMs.

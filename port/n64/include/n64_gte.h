@@ -43,6 +43,11 @@ typedef struct N64_GTE {
 
 extern N64_GTE g_gte;
 
+/* Emulated GTE operations are built only for the comparison and audit builds. */
+#if defined(HERC_LEGACY_GTE) || defined(HERC_NATIVE_GTE_AUDIT) || defined(HERC_SCENE_QUADS_AUDIT) || defined(HERC_GTE_TAINT)
+#define HERC_GTE_OPERATIONS 1
+#endif
+
 void n64_gte_init(void);
 uint32_t herc_perspective_scale(uint16_t focal, uint16_t depth);
 

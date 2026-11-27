@@ -45,6 +45,15 @@ static void taint_report(unsigned r, void *ra) {
 }
 /* V0-V2, IR0-3, SXYP, SZ0-3, MAC0-3, FLAG. SXY0-2 are committed by the native producers. */
 #define TAINT_RESULTS ((1ull << 32) | 0x0F0F8F3Full)
+void herc_gte_taint_clear(uint64_t registers) { s_taint &= ~registers; }
+void herc_gte_taint_mark_mask(uint64_t registers) {
+    s_taint |= registers;
+    if ((++s_taint_marks & 1023u) == 1u) {
+        unsigned total = 0;
+        for (unsigned i = 0; i < 33; ++i) total += s_taint_hits[i];
+        debugf("[GTE_TAINT] marcas=%lu leituras_obsoletas=%u\n", (unsigned long)s_taint_marks, total);
+    }
+}
 void herc_gte_taint_mark(void) {
     s_taint |= TAINT_RESULTS;
     if ((++s_taint_marks & 1023u) == 1u) {
@@ -110,6 +119,11 @@ uint32_t herc_perspective_scale(uint16_t focal, uint16_t depth) {
     return ratio > 0x1FFFF ? 0x1FFFF : ratio;
 }
 
+uint32_t g_gte_fast_ok = 0, g_gte_fast_fail[8];
+
+/* The emulated operations below exist only for comparison builds (NATIVE_GTE=0)
+ * and audits. The normal ROM projects with src/native_hot.c. */
+#ifdef HERC_GTE_OPERATIONS
 static int32_t gte_divide(uint16_t focal, uint16_t depth, uint32_t *flags) {
     if ((uint32_t)depth * 2 <= focal) *flags |= FLAG_DIV_OVF;
     return herc_perspective_scale(focal, depth);
@@ -256,7 +270,6 @@ static void rtps_internal(int16_t* V, bool setMac0) {
 /* Caminho rapido da RTPS: mesmo resultado de rtps_internal quando NENHUM flag de saturacao/overflow seria ativado
  * (a imensa maioria dos vertices). Calcula tudo em locais, confere as faixas e so entao grava o estado; se alguma
  * condicao falhar devolve false sem ter alterado nada e o chamador usa rtps_internal (exato, com flags). */
-uint32_t g_gte_fast_ok = 0, g_gte_fast_fail[8];
 static inline bool rtps_fast(const int16_t *V, bool setMac0) {
     const int32_t vx = V[0], vy = V[1], vz = V[2];
     const int64_t m1 = ((int64_t)g_gte.TR[0] << 12) + (int64_t)g_gte.RT[0][0] * vx + (int64_t)g_gte.RT[0][1] * vy + (int64_t)g_gte.RT[0][2] * vz;
@@ -297,6 +310,8 @@ static inline bool rtps_fast(const int16_t *V, bool setMac0) {
     return true;
 }
 
+#endif /* HERC_GTE_OPERATIONS */
+
 void n64_gte_init(void) {
     memset(&g_gte, 0, sizeof(g_gte));
     gte_init_div_table();
@@ -312,13 +327,12 @@ uint64_t g_pf_gte_t[4]; uint32_t g_pf_gte_n[4];
 #define PFG(i)
 #define PFG_END(i)
 #endif
+#ifdef HERC_GTE_OPERATIONS
 void n64_gte_rtps(void) {
     PFG(0)
     g_gte.FLAG = 0;
     TAINT_OP_RTPS();
-    if (rtps_fast(g_gte.V0, true)) { PFG_END(0) return; }
-    rtps_internal(g_gte.V0, true);
-    set_error_flag();
+    if (!rtps_fast(g_gte.V0, true)) { rtps_internal(g_gte.V0, true); set_error_flag(); }
     PFG_END(0)
 }
 
@@ -381,6 +395,8 @@ void n64_gte_mvmva(void) {
     taint_clear((1ull << 32) | (7ull << 25) | (7ull << 9));
     set_error_flag();
 }
+
+#endif /* HERC_GTE_OPERATIONS */
 
 void n64_gte_unknown(uint32_t cmd) {
     (void)cmd;

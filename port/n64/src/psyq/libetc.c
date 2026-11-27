@@ -146,6 +146,15 @@ extern uint32_t psyq_get_frame_counter(void);
 
 static volatile int s_vbl_count = 0;
 int herc_vbl_count(void) { return s_vbl_count; }
+#ifdef HERC_FIXED_VBL
+/* Test mode: the game sees a fixed number of VBlanks per VSync, so its state at a
+ * given frame does not depend on how fast the build runs. Used to compare images
+ * between builds. */
+static uint32_t s_game_vbl = 0;
+#define GAME_VBL() (s_game_vbl)
+#else
+#define GAME_VBL() ((uint32_t)s_vbl_count)
+#endif
 #ifdef HERC_SHOT_FRAMES
 /* diagnostico: valida a cadeia de blocos do heap do PsyQ (cabecalho: bit31=usado, bits 0-29=tamanho em palavras) */
 static void herc_heap_check(void) {
@@ -186,7 +195,9 @@ static void vi_handler(void) {
 #ifdef HERC_SHOT_FRAMES
     herc_heap_check();
 #endif
+#ifndef HERC_FIXED_VBL
     n64_mem_write_u32(0x800297E8, (uint32_t)s_vbl_count);
+#endif
 #ifdef HERC_SHOT_FRAMES
     { extern uint32_t psyq_diag_scan(uint32_t *); uint32_t fr; uint32_t cs = psyq_diag_scan(&fr); if (fr >= 700 && fr < 730) debugf("[S %d %lu]\n", s_vbl_count, (unsigned long)(cs >> 30)); }
     { extern uint32_t g_herc_diag_on; extern volatile uint32_t g_herc_pcring[32], g_herc_pcring_i;
@@ -203,7 +214,7 @@ void herc_sys_init(void) {
 void herc_VSync(CPUState* cpu) {
     int32_t mode = (int32_t)cpu->gpr[4];
     if (mode < 0) {
-        cpu->gpr[2] = (uint32_t)s_vbl_count;
+        cpu->gpr[2] = GAME_VBL();
         return;
     }
 
@@ -236,7 +247,10 @@ void herc_VSync(CPUState* cpu) {
 
     { extern volatile int g_herc_stage; g_herc_stage = 6; }
     /* Keep PsyQ hardware VSync count in guest RAM up to date */
-    n64_mem_write_u32(0x800297E8, (uint32_t)s_vbl_count);
+#ifdef HERC_FIXED_VBL
+    s_game_vbl += (uint32_t)step;
+#endif
+    n64_mem_write_u32(0x800297E8, GAME_VBL());
 
     herc_sound_poll();
     herc_cd_poll(cpu);

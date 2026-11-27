@@ -35,6 +35,10 @@ int main(void) {
     joypad_init();
     extern void herc_sys_init(void);
     herc_sys_init();
+    /* The perspective division table must exist before the first projection. Before
+     * 27/11/2026 only the profiling build built it, and the emulated fast RTPS path
+     * divided with an empty table until something else initialised it. */
+    n64_gte_init();
     dfs_init(DFS_DEFAULT_LOCATION);
 
     HLOG("\n========================================\n");
