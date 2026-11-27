@@ -40,6 +40,52 @@ BEGIN {
     sprite_field("8003E5A4", "8003E830", "cpu->gpr[9] + 8,", "np_tpage")
     sprite_field("8003E5A4", "8003E84C", "cpu->gpr[11],", "")
     sprite_field("8003E5A4", "8003E850", "cpu->gpr[14],", "EMIT cpu->gpr[11], cpu->gpr[14]")
+    # 80039640: level models (engine1 80039D34 counterpart). Packet r17, r7 = packet + 36.
+    # XY come from one of three paths; the slot is kept when the packet is linked;
+    # the FT4 is sent where both UV paths join (block_800399B8).
+    sprite_field("80039640", "800397F8", "cpu->gpr[7] + -28,", "np_xy[0]")
+    sprite_field("80039640", "8003989C", "cpu->gpr[7] + -28,", "np_xy[0]")
+    sprite_field("80039640", "800398BC", "cpu->gpr[17] + 8,", "np_xy[0]")
+    sprite_field("80039640", "80039804", "cpu->gpr[7] + -20,", "np_xy[1]")
+    sprite_field("80039640", "80039894", "cpu->gpr[7] + -20,", "np_xy[1]")
+    sprite_field("80039640", "800398C0", "cpu->gpr[17] + 16,", "np_xy[1]")
+    sprite_field("80039640", "80039810", "cpu->gpr[7] + -12,", "np_xy[2]")
+    sprite_field("80039640", "80039898", "cpu->gpr[7] + -12,", "np_xy[2]")
+    sprite_field("80039640", "800398C4", "cpu->gpr[17] + 24,", "np_xy[2]")
+    sprite_field("80039640", "800398D0", "cpu->gpr[7] + -4,", "np_xy[3]")
+    sprite_field("80039640", "80039934", "cpu->gpr[17],", "")
+    sprite_field("80039640", "80039940", "cpu->gpr[4],", "np_slot = cpu->gpr[4]; (void)%v")
+    sprite_field("80039640", "8003994C", "cpu->gpr[7] + -32,", "np_col")
+    sprite_field("80039640", "8003996C", "cpu->gpr[7] + -24,", "np_uv[0] = (uint16_t)(%v); np_clut = (uint16_t)((%v) >> 16)")
+    sprite_field("80039640", "800399AC", "cpu->gpr[7] + -24,", "np_uv[0] = (uint16_t)(%v); np_clut = (uint16_t)((%v) >> 16)")
+    sprite_field("80039640", "80039978", "cpu->gpr[7] + -16,", "np_uv[1] = (uint16_t)(%v); np_tpage = (uint16_t)((%v) >> 16)")
+    sprite_field("80039640", "800399B0", "cpu->gpr[7] + -16,", "np_uv[1] = (uint16_t)(%v); np_tpage = (uint16_t)((%v) >> 16)")
+    sprite_field("80039640", "8003997C", "cpu->gpr[7] + -8,", "np_uv[2]")
+    sprite_field("80039640", "800399A4", "cpu->gpr[7] + -8,", "np_uv[2]")
+    sprite_field("80039640", "80039984", "cpu->gpr[7],", "np_uv[3]")
+    sprite_field("80039640", "800399B4", "cpu->gpr[7],", "np_uv[3]")
+    emit_label["800399B8"] = "cpu->gpr[17], np_slot"
+    # 8003DE6C: scaled sprites (engine1 8003F1AC counterpart). Packet r13, r7 = packet + 14,
+    # ordering-table slot r15; XY and the first UV come from either mirror branch.
+    sprite_field("8003DE6C", "8003DFF0", "cpu->gpr[7] + -6,", "np_xy[0]")
+    sprite_field("8003DE6C", "8003E070", "cpu->gpr[7] + -6,", "np_xy[0]")
+    sprite_field("8003DE6C", "8003E008", "cpu->gpr[7] + 2,", "np_xy[1]")
+    sprite_field("8003DE6C", "8003E08C", "cpu->gpr[7] + 2,", "np_xy[1]")
+    sprite_field("8003DE6C", "8003E00C", "cpu->gpr[7] + 10,", "np_xy[2]")
+    sprite_field("8003DE6C", "8003E090", "cpu->gpr[7] + 10,", "np_xy[2]")
+    sprite_field("8003DE6C", "8003E014", "cpu->gpr[7] + 18,", "np_xy[3]")
+    sprite_field("8003DE6C", "8003E098", "cpu->gpr[7] + 18,", "np_xy[3]")
+    sprite_field("8003DE6C", "8003E044", "cpu->gpr[7] + -2,", "np_uv[0]")
+    sprite_field("8003DE6C", "8003E0C0", "cpu->gpr[7] + -2,", "np_uv[0]")
+    sprite_field("8003DE6C", "8003E0E0", "cpu->gpr[7] + 6,", "np_uv[1]")
+    sprite_field("8003DE6C", "8003E0E4", "cpu->gpr[7] + 14,", "np_uv[2]")
+    sprite_field("8003DE6C", "8003E0E8", "cpu->gpr[7] + 22,", "np_uv[3]")
+    sprite_field("8003DE6C", "8003E10C", "cpu->gpr[7] + -10,", "np_col")
+    sprite_field("8003DE6C", "8003E110", "cpu->gpr[7] + -11,", "")
+    sprite_field("8003DE6C", "8003E114", "cpu->gpr[7],", "np_clut")
+    sprite_field("8003DE6C", "8003E11C", "cpu->gpr[7] + 8,", "np_tpage")
+    sprite_field("8003DE6C", "8003E12C", "cpu->gpr[13],", "")
+    sprite_field("8003DE6C", "8003E138", "cpu->gpr[15],", "EMIT cpu->gpr[13], cpu->gpr[15]")
 }
 function sprite_field(fn, pc, dst, capture) {
     sprite_fn[fn] = 1
@@ -53,12 +99,23 @@ function sprite_field(fn, pc, dst, capture) {
 }
 sprite && /^\{/ {
     print
-    print "    uint32_t np_xy[4] = {0}; uint16_t np_uv[4] = {0}; uint32_t np_col = 0; uint16_t np_tpage = 0, np_clut = 0;"
-    print "    (void)np_xy; (void)np_uv; (void)np_col; (void)np_tpage; (void)np_clut;"
+    print "    uint32_t np_xy[4] = {0}; uint16_t np_uv[4] = {0}; uint32_t np_col = 0, np_slot = 0; uint16_t np_tpage = 0, np_clut = 0;"
+    print "    (void)np_xy; (void)np_uv; (void)np_col; (void)np_slot; (void)np_tpage; (void)np_clut;"
     sprite_decl++
     next
 }
-sprite && match($0, /\/\* 0x8003E[0-9A-F]+: 0x/) {
+sprite && /^block_[0-9A-F]+:/ {
+    label = substr($0, 7, 8)
+    if (label in emit_label) {
+        print
+        print "#ifndef HERC_LEGACY_PACKETS"
+        print "    herc_native_ft4_emit(" emit_label[label] ", np_col, np_xy, np_uv, np_clut, np_tpage);"
+        print "#endif"
+        label_seen[label]++
+        next
+    }
+}
+sprite && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
     pc = substr($0, RSTART + 5, 8)
     if (pc in sdst) {
         if (!/n64_mem_write_u/ || index($0, "(" sdst[pc]) == 0) {
@@ -73,12 +130,41 @@ sprite && match($0, /\/\* 0x8003E[0-9A-F]+: 0x/) {
         print "#else"
         if (scap[pc] ~ /^EMIT /)
             print "    herc_native_ft4_emit(" substr(scap[pc], 6) ", np_col, np_xy, np_uv, np_clut, np_tpage);"
-        else if (scap[pc] != "")
+        else if (scap[pc] ~ /%v/) {
+            line = scap[pc]
+            gsub(/%v/, value, line)
+            print "    " line ";"
+        } else if (scap[pc] != "")
             print "    " scap[pc] " = " value ";"
         print "#endif"
         sseen[pc]++
         next
     }
+}
+# engine3 80046D64: screen sprite (engine1 80049FB0 counterpart). Packet r16,
+# position r21/r22, UV r17/r18, CLUT from GetClut in r2, size r19/r20.
+/^void ov_[0-9A-F_]+_func_80046D64\([^;]*$/ { screen = 1 }
+screen && /^\{/ {
+    print
+    print "    bool native_sprite = false; (void)native_sprite;"
+    screen_hooks++
+    next
+}
+screen && /^block_80046DB8:/ {
+    print
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    native_sprite = herc_native_sprt_push(cpu->gpr[16], n64_mem_read_u32(0x800683C0u) + 8304,"
+    print "        (n64_mem_read_u32(0x80068364u) & 0xFFFFFFu) | 0x64000000u,"
+    print "        (uint16_t)cpu->gpr[21] | (cpu->gpr[22] << 16),"
+    print "        (uint8_t)cpu->gpr[17] | ((uint32_t)(uint8_t)cpu->gpr[18] << 8) | (cpu->gpr[2] << 16),"
+    print "        (uint16_t)cpu->gpr[19] | (cpu->gpr[20] << 16));"
+    print "#endif"
+    screen_hooks++
+    next
+}
+screen && /n64_mem_write_.*0x80046(DB8|DBC|DCC|DD8|DDC|DEC|DF0|DF4|DF8|DFC|E18|E38):/ {
+    print "    if (!native_sprite)"
+    screen_writes++
 }
 /^void ov_[0-9A-F_]+_func_80042730\([^;]*$/ { mesh = 1 }
 # engine3 8003C228: background tile strips, the same producer as engine1 8003D35C.
@@ -118,11 +204,13 @@ mesh && match($0, /\/\* 0x80042[0-9A-F]+: 0x/) {
         seen[pc]++
     }
 }
-/^\}/ { mesh = 0; strip = 0; sprite = 0 }
+/^\}/ { mesh = 0; strip = 0; sprite = 0; screen = 0 }
 { print }
 END {
     for (pc in sdst) if (sseen[pc] != 1) { print "engine3-prims: sprite store 0x" pc " not found" > "/dev/stderr"; exit 1 }
-    if (sprite_decl != 2) { print "engine3-prims: sprite producers not found" > "/dev/stderr"; exit 1 }
+    for (l in emit_label) if (label_seen[l] != 1) { print "engine3-prims: emit label " l " not found" > "/dev/stderr"; exit 1 }
+    if (sprite_decl != 4) { print "engine3-prims: sprite producers not found" > "/dev/stderr"; exit 1 }
+    if (screen_hooks != 2 || screen_writes != 12) { print "engine3-prims: screen sprite hooks " screen_hooks " writes " screen_writes > "/dev/stderr"; exit 1 }
     if (strips != 1) { print "engine3-prims: strip hook not found" > "/dev/stderr"; exit 1 }
     for (pc in hook) if (seen[pc] != 1) { print "engine3-prims: hook 0x" pc " not found" > "/dev/stderr"; exit 1 }
 }

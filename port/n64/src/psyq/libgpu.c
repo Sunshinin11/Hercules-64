@@ -2843,7 +2843,7 @@ void herc_DrawOTag(CPUState* cpu) {
             }
 #endif
 #ifdef HERC_GUEST_ADDRS
-            { static uint32_t shown; if (s_frame_counter >= HERC_GUEST_ADDRS && shown < 12) { shown++; debugf("[GUEST q=%lu] pacote %08lx codigo %02x len %lu\n", (unsigned long)s_frame_counter, (unsigned long)p_addr, code, (unsigned long)len); } }
+            { static uint32_t shown; if (s_frame_counter >= HERC_GUEST_ADDRS && shown < 40 && (code & 0xE0) != 0xE0) { shown++; debugf("[GUEST q=%lu] pacote %08lx codigo %02x len %lu\n", (unsigned long)s_frame_counter, (unsigned long)p_addr, code, (unsigned long)len); } }
 #endif
             draw_primitive(p_addr, code, len);
             drawn++;
