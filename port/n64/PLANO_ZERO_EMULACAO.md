@@ -376,6 +376,9 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - **Fase 2: 800 primitivas nativas e 5,5 comandos PS1 por quadro** (só comandos de modo E1). Desenho em 83,9 ms contra 92,1 ms com pacotes. O quadro total ficou em 222 contra 210 ms: os ~800 registros nativos a ~16 µs cada (medidos no ares, com acessos dispersos à memória: tabela de espalhamento e leitura do slot da OT) custam mais do que o desenho economiza. O próximo passo de desempenho é baratear o registro, sem a tabela de espalhamento por quadro. Capturas do título e da fase 2 iguais pixel a pixel à variante com pacotes PS1.
 - `tools/extract_shots.py` e a captura no ROM: as interrupções ficam desligadas durante o despejo, para que o pulso do VI não corte os dados.
 
+- Lista nativa indexada pelo slot da OT (`f1d205c`): os vetores registrados por `ClearOTag`/`ClearOTagR` dão acesso direto à cabeça de cada slot. A tabela de espalhamento fica para pacotes PS1 já ligados. O registro caiu de ~16 para ~13 µs. Gravar menos bytes por entrada (pré-cálculo no desenho) não mudou o custo e foi descartado.
+- Estado da GPU depois desta etapa: fase 1 com ~5 pacotes PS1 por quadro, fase 2 com 5,5 (comandos de modo E1) e título com ~27 (sprites de menu, ainda não migrados).
+
 ### Ferramentas de comparação
 
 - `-DHERC_FIXED_VBL`: o jogo vê um número fixo de VBlanks por VSync. O estado num dado quadro deixa de depender da velocidade da build. A "dependência de layout" registrada na F5c era, na verdade, dependência de tempo: com VBlank fixo, 5.000 bytes de enchimento no bss e 6 ms de atraso por quadro não mudam nenhum pixel.
@@ -399,8 +402,10 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 
 ## 7. Próximos passos
 
-1. F5c. A nova captura de 26/11 na primeira fase encontrou aproximadamente 670 polígonos nativos e cinco pacotes antigos por quadro antes de o jogador avançar. Após avançar, no quadro 2100, apareceram 415 FT4 (`2C`), três comandos `E1` e dois `E3`. As 6.598 escritas FT4 observadas foram atribuídas a `80039D34`, o produtor de modelos da fase. Essa amostra passou pelo começo da fase e pelo movimento automatizado. Os ganchos foram desativados no DSO do título para manter memória suficiente para os filmes. O perfil serve para localizar rotinas e tipos de pacote.
-2. F6: texturas. Opcao recomendada: modelo do Driver 2 (VRAM em RDRAM como atlas convertido na carga + microcodigo RSP que carrega janela/paleta na TMEM), ou conversao offline por manifesto de LoadImage. Libera ~1,3 MB e corta as ~389 cargas de TMEM por quadro feitas pela CPU.
-3. F4: GTE do engine3 e do titulo (31 + 19 funcoes) no mesmo padrao do engine1 (patch por PC + projecao float).
-4. F8 (fidelidade): testar loops, pausa e retomada de música e as demais combinações de efeitos, falas e filmes em jogo.
-5. Logica: 800386E8 (~33 ms) e o custo do codigo recompilado em si; candidatas a reescrita nativa por perfil interno.
+Estado em 27/11 (c1ac72f): nenhuma operação da GTE emulada na ROM normal. Na fase 1 sobram ~5 pacotes PS1 por quadro e na fase 2 sobram 5,5, todos comandos de modo. O título envia ~27 pacotes de menu por quadro.
+
+1. Desempenho do registro nativo. Na fase 2 a lista nativa deixou o quadro ~5 % mais lento que os pacotes PS1 no ares (222 contra 210 ms; registro de ~13 µs por primitiva). Medir no N64 real antes de mexer: o custo vem de acessos dispersos à memória, que o ares pode não modelar como o hardware.
+2. Comandos de modo ligados pelos overlays de cada fase (OV2 80068554, ENGINE1/OV1 8006827C) e sprites de menu do título: os últimos pacotes PS1 em jogo.
+3. Texturas. A fase 2 envia ~900 texturas distintas (~3 MB) durante o jogo, em sua maioria quadros de sprite. Não cabem pré-convertidas na ROM (63,1 MiB de 64). O custo restante é a conversão por bloco (~6 ms/quadro na fase 2).
+4. CPU e memória: CPUState, despacho por endereço e layout de memória do PS1. A lógica recompilada é o maior custo (cerca de metade do quadro na fase 1). As trocas de registradores nas chamadas diretas (local_regs.awk grava e recarrega todos os registradores usados) são um ponto de partida medido.
+5. F8 (fidelidade): testar loops, pausa e retomada de música e as demais combinações de efeitos, falas e filmes em jogo, com audição.
