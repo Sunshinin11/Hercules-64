@@ -286,8 +286,11 @@ void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
         {   /* Test only: report the function that last changed one guest word. */
             static uint32_t watch_prev, watch_prev_pc, watch_hits;
             uint32_t value = n64_mem_read_u32(HERC_WATCH);
-            if (value != watch_prev && watch_hits < 200) {
-                extern uint32_t psyq_get_frame_counter(void);
+#ifndef HERC_WATCH_FROM
+#define HERC_WATCH_FROM 0
+#endif
+            extern uint32_t psyq_get_frame_counter(void);
+            if (value != watch_prev && watch_hits < 200 && psyq_get_frame_counter() >= HERC_WATCH_FROM) {
                 debugf("[WATCH q=%lu] %08lx -> %08lx depois de %08lx\n", (unsigned long)psyq_get_frame_counter(),
                        (unsigned long)watch_prev, (unsigned long)value, (unsigned long)watch_prev_pc);
                 watch_hits++;

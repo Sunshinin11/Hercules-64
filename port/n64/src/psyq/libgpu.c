@@ -2789,7 +2789,7 @@ void herc_DrawOTag(CPUState* cpu) {
     if (g_prod_armed) {
         /* buffer duplo: os enderecos vigiados so sao reescritos 2 quadros depois */
         static int s_prod_wait = 0;
-        if (++s_prod_wait >= 4) {
+        if (++s_prod_wait >= 12) {
             g_prod_armed = 0;
             prod_dump_report();
             prod_free();
@@ -2841,6 +2841,9 @@ void herc_DrawOTag(CPUState* cpu) {
             if (prod_capture) {
                 prod_register_packet(p_addr, len, code);
             }
+#endif
+#ifdef HERC_GUEST_ADDRS
+            { static uint32_t shown; if (s_frame_counter >= HERC_GUEST_ADDRS && shown < 12) { shown++; debugf("[GUEST q=%lu] pacote %08lx codigo %02x len %lu\n", (unsigned long)s_frame_counter, (unsigned long)p_addr, code, (unsigned long)len); } }
 #endif
             draw_primitive(p_addr, code, len);
             drawn++;

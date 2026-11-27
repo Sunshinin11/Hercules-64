@@ -369,7 +369,9 @@ Cada fase: mudar → compilar → rodar a sequência de teste → comparar com a
 - Entradas da lista nativa mais compactas: a primitiva inteira só fica guardada para sprites e polígonos que cruzam blocos de textura. O registro caiu de 24 para 16 µs por primitiva (medido com `HERC_PROF`). O custo é dominado pelos acessos à memória.
 - Fase 2 com perfil, quadros 1300–2400: 537 primitivas nativas e 270 pacotes PS1 por quadro. Desenho em 88,0 ms contra 92,1 ms com pacotes; quadro em 214 contra 210 ms, dentro da variação.
 - Capturas com VBlank fixo iguais pixel a pixel: título (300, 900) e fase 2 (1250, 1700, 2150) contra a variante com pacotes PS1; fase 1 (1500, 2200, 3000) contra a referência aprovada.
-- Restam na fase 2 os produtores `80041BC8`, `80040708` e `8003C228`.
+- Produtores de sprites FT4 `8003E8DC` e `8003E5A4` (equivalentes a `8003EDD0`/`8003EA8C` do ENGINE1): tabela de campos por função em `tools/engine3-prims.awk`. O FT4 é enviado no último registro da OT. Encontrados com `-DHERC_GUEST_ADDRS` (endereços dos pacotes PS1 desenhados) e `-DHERC_WATCH` com `-DHERC_WATCH_FROM`; o rastreador de produtores não cabe no heap da fase 2.
+- `8003C228` (faixas de cenário, mesmo produtor de `8003D35C` do ENGINE1) foi ligado a `herc_native_strip_push`, mas não roda no trecho medido da fase 2. Falta validar quando aparecer.
+- Fase 2 depois disso: 652 primitivas nativas e 154 pacotes PS1 por quadro; desenho em 85,5 ms; quadro em 211 ms. Capturas do título e da fase 2 iguais pixel a pixel à variante com pacotes PS1.
 - `tools/extract_shots.py` e a captura no ROM: as interrupções ficam desligadas durante o despejo, para que o pulso do VI não corte os dados.
 
 ### Ferramentas de comparação
