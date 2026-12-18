@@ -2891,6 +2891,34 @@ unsigned herc_native_strip_push(uint32_t packet, uint32_t slot, uint32_t color, 
 #endif
 }
 
+#ifdef HERC_GUEST_CENSUS
+/* Diagnostico: pacotes PS1 que ainda chegam ao DrawOTag/DrawPrim, por codigo, com a faixa de
+ * enderecos dos pacotes, a cada 300 quadros. Separa o que falta migrar por cena. */
+static uint32_t s_census_n[256], s_census_lo[256], s_census_hi[256];
+static uint32_t s_census_frames, s_census_prim, s_census_native;
+static void census_add(uint8_t code, uint32_t addr) {
+    if (!s_census_n[code] || addr < s_census_lo[code]) s_census_lo[code] = addr;
+    if (!s_census_n[code] || addr > s_census_hi[code]) s_census_hi[code] = addr;
+    s_census_n[code]++;
+}
+static void census_frame(uint32_t native) {
+    s_census_native += native;
+    if (++s_census_frames < 300) return;
+    char line[1024];
+    int n = snprintf(line, sizeof(line), "[CENSUS q=%lu eng=%lu] nativos=%lu prim=%lu guest:",
+                     (unsigned long)s_frame_counter, (unsigned long)g_n64_engine,
+                     (unsigned long)s_census_native, (unsigned long)s_census_prim);
+    for (int c = 0; c < 256 && n < (int)sizeof(line) - 40; c++)
+        if (s_census_n[c])
+            n += snprintf(line + n, sizeof(line) - n, " %02x:%lu(%06lx-%06lx)", c,
+                          (unsigned long)s_census_n[c], (unsigned long)(s_census_lo[c] & 0xFFFFFF),
+                          (unsigned long)(s_census_hi[c] & 0xFFFFFF));
+    debugf("%s\n", line);
+    memset(s_census_n, 0, sizeof(s_census_n));
+    s_census_frames = s_census_prim = s_census_native = 0;
+}
+#endif
+
 void herc_DrawOTag(CPUState* cpu) {
 #ifdef HERC_EMIT_AUDIT
     audit_check();
@@ -2955,6 +2983,9 @@ void herc_DrawOTag(CPUState* cpu) {
 #ifdef HERC_GUEST_ADDRS
             { static uint32_t shown; if (s_frame_counter >= HERC_GUEST_ADDRS && shown < 40 && (code & 0xE0) != 0xE0) { shown++; debugf("[GUEST q=%lu] pacote %08lx codigo %02x len %lu\n", (unsigned long)s_frame_counter, (unsigned long)p_addr, code, (unsigned long)len); } }
 #endif
+#ifdef HERC_GUEST_CENSUS
+            census_add(code, p_addr);
+#endif
             draw_primitive(p_addr, code, len);
             drawn++;
         }
@@ -2976,6 +3007,9 @@ void herc_DrawOTag(CPUState* cpu) {
     if (native_drawn > 0) {
         native_ot_reset();
     }
+#ifdef HERC_GUEST_CENSUS
+    census_frame(native_drawn);
+#endif
 #ifdef HERC_PRODUCERS
     if (prod_capture) {
         s_prod_capture_frame = s_frame_counter;
@@ -3020,6 +3054,9 @@ void herc_DrawPrim(CPUState* cpu) {
         uint32_t len = (tag >> 24) & 0xFF;
         uint8_t code = n64_mem_read_u8(p_addr + 7);
         HLOG("[PSYQ] DrawPrim: tag=0x%08lX len=%lu code=0x%02X\n", (unsigned long)tag, (unsigned long)len, code);
+#ifdef HERC_GUEST_CENSUS
+        s_census_prim++;
+#endif
         draw_primitive(p_addr, code, len);
     }
     cpu->gpr[2] = 0;
