@@ -4,7 +4,11 @@ import struct
 import re
 from pathlib import Path
 
-DISC_PATH = r"C:\Desenvolvimento\Nintendo 64\Hercules\hercules-recompiled\port\versions\SCES-00891\disc\Disney's Action Game featuring Hercules (Europe).bin"
+REPO_ROOT = Path(__file__).resolve().parents[3]
+DISC_PATH = os.environ.get(
+    "HERC_DISC_PATH",
+    str(REPO_ROOT / "port" / "versions" / "SCES-00891" / "disc" / "Disney's Action Game featuring Hercules (Europe).bin"),
+)
 SECTOR_SIZE = 2352
 RAW = 2352
 
@@ -159,7 +163,7 @@ def parse_filelist(filelist_path):
     return files
 
 def main():
-    filelist_path = r"C:\Desenvolvimento\Nintendo 64\Hercules\hercules-recompiled\decomp\filelist.txt"
+    filelist_path = str(REPO_ROOT / "decomp" / "filelist.txt")
     parsed = parse_filelist(filelist_path)
     print("Parsed files:", len(parsed))
     with open(DISC_PATH, "rb") as f:

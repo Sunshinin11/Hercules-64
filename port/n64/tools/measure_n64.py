@@ -3,12 +3,13 @@ import subprocess
 import glob
 import csv
 
-BASE_DIR = r"C:\Desenvolvimento\Nintendo 64\Hercules\hercules-recompiled"
+BASE_DIR = os.environ.get("HERC_REPO_ROOT", os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..", "..")))
 GEN_DIR = os.path.join(BASE_DIR, r"port\versions\SCES-00891\generated_n64")
 MEASURE_DIR = os.path.join(BASE_DIR, r"port\versions\SCES-00891\build-n64-measure")
 SIZES_CSV = os.path.join(MEASURE_DIR, "sizes.csv")
-GCC = r"C:\msys64\pyrite64-sdk\bin\mips64-elf-gcc.exe"
-SIZE = r"C:\msys64\pyrite64-sdk\bin\mips64-elf-size.exe"
+N64_INST = os.environ.get("N64_INST", r"C:\msys64\pyrite64-sdk")
+GCC = os.path.join(N64_INST, "bin", "mips64-elf-gcc.exe")
+SIZE = os.path.join(N64_INST, "bin", "mips64-elf-size.exe")
 INC_DIR = os.path.join(BASE_DIR, r"port\n64\include")
 
 # Read existing sizes.csv (PC target)

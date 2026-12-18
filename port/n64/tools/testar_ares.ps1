@@ -2,7 +2,7 @@
 param(
     [int]$Segundos = 4,
     [string]$Rom = "",
-    [string]$Ares = "C:\Users\georg\Downloads\ares-v148\ares.exe"
+    [string]$Ares = $(if ($env:ARES_PATH) { $env:ARES_PATH } else { "ares" })
 )
 
 $ErrorActionPreference = "Stop"
@@ -24,7 +24,7 @@ if (-not (Test-Path $Rom)) {
     exit 1
 }
 
-if (-not (Test-Path $Ares)) {
+if (-not (Test-Path $Ares) -and -not (Get-Command $Ares -ErrorAction SilentlyContinue)) {
     Write-Error "Ares nao encontrado em: $Ares"
     exit 1
 }
