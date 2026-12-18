@@ -1,4 +1,45 @@
-# Hercules Recompiled
+# Hercules 64 — Nintendo 64 Native Port (based on `hercules-recompiled`)
+
+This repository is a **Nintendo 64 native port** of *Disney's Action Game featuring Hercules* (`SCES-00891` PAL English), built on top of the upstream static recompilation & decompilation project [**obaidr1/hercules-recompiled**](https://github.com/obaidr1/hercules-recompiled) (preserved below).
+
+The N64 port (`port/n64/`) replaces the PS1/PC platform layer with a native `libdragon` + RDP/RSP runtime targeting real Nintendo 64 hardware with the **Expansion Pak**.
+
+> **No game data in repository.** Disc images, BIOS dumps, generated C recompilation outputs (`port/versions/*/generated/`, `port/versions/*/generated_n64/`), extracted disc assets (`port/versions/*/disc/`, `port/n64/filesystem/`), and compiled ROMs (`*.z64`) are excluded via `.gitignore`. You must provide your own legal copy of the game (`SCES-00891`).
+
+## N64 Requirements
+
+- **Nintendo 64 console or cycle-accurate emulator** (`ares` v148+) with **Expansion Pak (8 MB RAM)** required (`N64_ROM_EXPANSIONPAK = required`)
+- **Cartridge target**: 64 MB max ROM (`63.1 MiB` current packed footprint), **SRAM 256K** (`sram256k`)
+- **User-provided game disc**: legal copy of *Disney's Action Game featuring Hercules* (`SCES-00891`) placed in `port/versions/SCES-00891/disc/`
+- **Toolchain**: `libdragon` (`N64_INST`, default `C:/msys64/pyrite64-sdk`), `mips64-elf-gcc`, Python 3, MSYS2/GNU Make
+
+## Current State & Milestones (`port/n64/`)
+
+Detailed measurements and notes are tracked in [port/n64/PLANO_ZERO_EMULACAO.md](port/n64/PLANO_ZERO_EMULACAO.md).
+
+| Phase | What It Proved | Status |
+|---|---|---|
+| **F0** | Baseline `[FPS]` instrumentation, trap diagnostics, and VSync/CdSync boot stability | **Done** |
+| **F1** | Dynamic Shared Objects (`.dso` via `dlopen`/`dlclose`): only one active engine/overlay image in RAM at a time (`overlays_title`, `overlays_engine1`, `overlays_engine3`, `overlays_ov1..ov11`), freeing ~2.6 MB RAM | **Done** |
+| **F2** | Direct inline PS1 memory map without range/MMIO emulation traps | **Done** |
+| **F3** | Local guest registers and direct calls (`tools/local_regs.awk`), eliminating per-call dispatch tables | **Done** |
+| **F4** | **All emulated GTE operations removed** from the normal ROM (`NATIVE_GTE=1`): native VR4300 fixed-point projection in `src/native_hot.c` + `tools/native-points.awk` / `tools/gte-rtps.awk`, verified pixel-for-pixel with `-DHERC_FIXED_VBL` and zero divergences across 1.8M+ audited points | **Done** |
+| **F5c** | **Native OT primitive list** indexed by OT slot (`libgpu.c`, `tools/engine1-prims.awk`, `tools/engine3-prims.awk`, `tools/scene-quads.awk`): stage 1 & stage 2 down to ~5–5.5 PS1 mode commands/frame, pixel-exact parity against legacy PS1 packets | **Done** |
+| **Next** | Native list registration cost optimization & real N64 hardware profiling; remaining overlay mode commands & title menu sprites; on-the-fly texture conversion cost; CPUState/memory layout tightening; full audio/FMV fidelity (`F8`) | Pending |
+
+## How to Build the N64 ROM
+
+1. **Provide your disc image** under `port/versions/SCES-00891/disc/` and generate the N64 C sources (`generated_n64/`) and local cartridge filesystem (`port/n64/filesystem/`, `cd_pack.bin` with LZ4 compression) from your local disc.
+2. **Compile the ROM** (`port/n64/build/hercules_n64.z64`):
+   ```bash
+   cd port/n64
+   make N64_INST=/path/to/pyrite64-sdk
+   ```
+   Optional A/B flags in `port/n64/Makefile`: `NATIVE_GTE=0` (compare against emulated GTE), `DIRECT_CALLS=0` (per-function profiling), `HERC_DEFS="-DHERC_FIXED_VBL"` (deterministic VBlank parity).
+
+---
+
+# Hercules Recompiled (Upstream)
 
 A native PC (Windows and Linux) port of the 1997 PlayStation action game *Disney's
 Hercules* (all five PAL releases: English, French, German, Italian, Spanish), plus the decompilation work
