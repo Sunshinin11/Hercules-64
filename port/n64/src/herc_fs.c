@@ -12,7 +12,7 @@ typedef struct {
     uint16_t uncomp_size;
 } FsChunkEntry;
 
-#define HERC_FS_STRPOOL_MAX 4096u
+#define HERC_FS_STRPOOL_MAX 3072u
 
 static bool s_fs_ready = false;
 static uint32_t s_total_sectors = 0;
@@ -20,6 +20,7 @@ static uint32_t s_chunk_sectors = 16;
 static uint32_t s_chunk_count = 0;
 static uint32_t s_file_count = 0;
 static uint32_t s_packed_count = 0;
+static uint32_t s_packed_base_lba = 0;
 
 static FsChunkEntry s_chunks[HERC_FS_MAX_CHUNKS];
 static HercFileInfo s_files[HERC_FS_MAX_FILES];
@@ -59,6 +60,7 @@ bool herc_fs_init(void) {
 
     uint32_t magic       = fs_rd_u32_be(hdr + 0x00);
     uint32_t version     = fs_rd_u32_be(hdr + 0x04);
+    uint32_t base_lba    = fs_rd_u32_be(hdr + 0x08);
     uint32_t total_sec   = fs_rd_u32_be(hdr + 0x0C);
     uint32_t chunk_sec   = fs_rd_u32_be(hdr + 0x10);
     uint32_t chunk_cnt   = fs_rd_u32_be(hdr + 0x14);
@@ -78,6 +80,7 @@ bool herc_fs_init(void) {
         chunk_cnt == 0 || chunk_cnt > HERC_FS_MAX_CHUNKS ||
         total_sec > chunk_sec * chunk_cnt ||
         total_sec <= chunk_sec * (chunk_cnt - 1) ||
+        base_lba > UINT32_MAX - total_sec ||
         file_cnt == 0 || file_cnt > HERC_FS_MAX_FILES ||
         ftab_off != 64u + chunk_cnt * 8u ||
         spool_off != ftab_off + file_cnt * 24u ||
@@ -119,7 +122,10 @@ bool herc_fs_init(void) {
         prev_end = ce->comp_offset + ce->comp_size;
     }
 
+    uint16_t name_offs[HERC_FS_MAX_FILES];
     uint32_t packed_count = 0;
+    uint32_t prev_packed_end = base_lba;
+    bool seen_unpacked = false;
     uint32_t n_eng = 0, n_ov = 0, n_mv = 0, n_xa = 0;
     for (uint32_t i = 0; i < file_cnt; i++) {
         uint8_t raw[24];
@@ -133,25 +139,33 @@ bool herc_fs_init(void) {
         fi->sector_count       = fs_rd_u32_be(raw + 0x04);
         fi->byte_size          = fs_rd_u32_be(raw + 0x08);
         fi->pack_sector_offset = fs_rd_u32_be(raw + 0x0C);
-        fi->name_offset        = fs_rd_u16_be(raw + 0x10);
+        name_offs[i]           = fs_rd_u16_be(raw + 0x10);
         fi->file_kind          = raw[0x12];
         fi->engine_id          = raw[0x13];
         fi->level_id           = raw[0x14];
+        fi->reserved           = 0;
         fi->name               = NULL;
 
-        if (fi->name_offset >= spool_sz) {
+        if (name_offs[i] >= spool_sz) {
             HERR("[FS] File %lu name_offset out of bounds\n", (unsigned long)i);
             fclose(f_idx);
             return false;
         }
         if (fi->pack_sector_offset != HERC_FS_NO_PACK_OFF) {
-            if (fi->pack_sector_offset > total_sec ||
-                fi->sector_count > total_sec - fi->pack_sector_offset) {
-                HERR("[FS] File %lu pack range out of bounds\n", (unsigned long)i);
+            if (seen_unpacked ||
+                fi->pack_sector_offset > total_sec ||
+                fi->sector_count > total_sec - fi->pack_sector_offset ||
+                fi->lba != base_lba + fi->pack_sector_offset ||
+                fi->lba < prev_packed_end) {
+                HERR("[FS] File %lu out-of-order or invalid pack range (lba=%lu prev_end=%lu)\n",
+                     (unsigned long)i, (unsigned long)fi->lba, (unsigned long)prev_packed_end);
                 fclose(f_idx);
                 return false;
             }
-            if (i == packed_count) packed_count++;
+            prev_packed_end = fi->lba + fi->sector_count;
+            packed_count++;
+        } else {
+            seen_unpacked = true;
         }
         if (fi->file_kind == HERC_FILE_ENGINE) n_eng++;
         else if (fi->file_kind == HERC_FILE_OVERLAY) n_ov++;
@@ -168,7 +182,7 @@ bool herc_fs_init(void) {
 
     s_strpool[spool_sz - 1] = '\0';
     for (uint32_t i = 0; i < file_cnt; i++) {
-        s_files[i].name = s_strpool + s_files[i].name_offset;
+        s_files[i].name = s_strpool + name_offs[i];
     }
 
     s_pack_file = fopen("rom:/cd_pack.bin", "rb");
@@ -177,6 +191,7 @@ bool herc_fs_init(void) {
         return false;
     }
 
+    s_packed_base_lba = base_lba;
     s_total_sectors = total_sec;
     s_chunk_sectors = chunk_sec;
     s_chunk_count = chunk_cnt;
@@ -235,7 +250,7 @@ int herc_fs_find_by_image(uint32_t engine_id, uint32_t level_id) {
 int herc_fs_find_by_lba(uint32_t lba, uint32_t *out_sector_offset) {
     if (!s_fs_ready) return -1;
     s_stats.lba_lookups++;
-    /* Binary search over packed Form 1 entries (sorted by LBA) */
+    /* Binary search over packed Form 1 entries (strictly sorted by LBA) */
     uint32_t lo = 0, hi = s_packed_count;
     while (lo < hi) {
         uint32_t mid = lo + (hi - lo) / 2u;
@@ -251,6 +266,26 @@ int herc_fs_find_by_lba(uint32_t lba, uint32_t *out_sector_offset) {
     }
     s_stats.lba_misses++;
     return -1;
+}
+
+bool herc_fs_is_packed_gap(uint32_t lba) {
+    if (!s_fs_ready || s_packed_count == 0) return false;
+    if (lba < s_packed_base_lba || lba >= s_packed_base_lba + s_total_sectors)
+        return false;
+    /* Only sectors strictly between packed files (ISO9660 directory/padding sectors) */
+    uint32_t lo = 0, hi = s_packed_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        const HercFileInfo *fi = &s_files[mid];
+        if (lba < fi->lba) {
+            hi = mid;
+        } else if (lba >= fi->lba + fi->sector_count) {
+            lo = mid + 1u;
+        } else {
+            return false; /* Belongs to a real file */
+        }
+    }
+    return true;
 }
 
 static int fs_find_kind_by_lba(uint32_t lba, uint8_t kind) {
@@ -317,6 +352,11 @@ static uint32_t fs_read_pack_chunk(uint32_t pack_sec, uint32_t remaining,
     uint32_t tc1 = TICKS_READ();
     s_stats.copy_time_us += TICKS_TO_US(tc1 - tc0);
     return count;
+}
+
+uint32_t herc_fs_read_gap_sector(uint32_t lba, uint32_t guest_buf) {
+    if (!herc_fs_is_packed_gap(lba)) return 0;
+    return fs_read_pack_chunk(lba - s_packed_base_lba, 1u, guest_buf, NULL);
 }
 
 static uint32_t lookup_overlay_vram_base(uint32_t level_id) {

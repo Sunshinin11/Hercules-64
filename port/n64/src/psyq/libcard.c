@@ -42,7 +42,9 @@ extern bool herc_sram_erase(const char *path);
 extern bool herc_sram_firstfile(const char *path, HercSramDirEntry *out);
 extern bool herc_sram_nextfile(HercSramDirEntry *out);
 
-static uint8_t s_io_buf[4096];
+#define CARD_MAX_WRITE_LEN 32768u
+
+static uint8_t s_io_buf[1024];
 
 static void guest_read_cstr(uint32_t addr, char *out, size_t max_len) {
     if (!addr || max_len == 0) {
@@ -244,8 +246,8 @@ void herc_write(CPUState* cpu) {
     int fd = (int)cpu->gpr[4];
     uint32_t src = cpu->gpr[5];
     uint32_t len = cpu->gpr[6];
-    if (!src || len == 0) {
-        cpu->gpr[2] = (uint32_t)(src ? 0 : -1);
+    if (!src || len == 0 || len > CARD_MAX_WRITE_LEN) {
+        cpu->gpr[2] = (uint32_t)(src && len == 0 ? 0 : -1);
         return;
     }
 

@@ -13,7 +13,7 @@ extern "C" {
 #define HERC_FS_VERSION       2u
 #define HERC_FS_SECTOR_SIZE   2048u
 #define HERC_FS_MAX_CHUNKS    1350u
-#define HERC_FS_MAX_FILES     320u
+#define HERC_FS_MAX_FILES     312u
 #define HERC_FS_NO_PACK_OFF   0xFFFFFFFFu
 
 typedef enum {
@@ -30,10 +30,10 @@ typedef struct {
     uint32_t sector_count;       /* Number of 2048-byte sectors */
     uint32_t byte_size;          /* Exact file byte length */
     uint32_t pack_sector_offset; /* Sector offset in cd_pack.bin, or HERC_FS_NO_PACK_OFF */
-    uint16_t name_offset;        /* Offset into string pool */
     uint8_t  file_kind;          /* HercFileKind */
     uint8_t  engine_id;          /* 0 = none, 1 = ENGINE1, 2 = ENGINE3, 3 = TITLE */
     uint8_t  level_id;           /* 0 = none, 1..11 = OV1..OV11 */
+    uint8_t  reserved;
     const char *name;            /* Resolved NUL-terminated ISO path */
 } HercFileInfo;
 
@@ -59,6 +59,8 @@ int herc_fs_find_by_image(uint32_t engine_id, uint32_t level_id);
 
 /* Legacy PsyQ boundary translators (LBA -> file_id + sector_offset) */
 int herc_fs_find_by_lba(uint32_t lba, uint32_t *out_sector_offset);
+bool herc_fs_is_packed_gap(uint32_t lba);
+uint32_t herc_fs_read_gap_sector(uint32_t lba, uint32_t guest_buf);
 int herc_fs_find_movie_by_lba(uint32_t lba);
 int herc_fs_find_xa_by_lba(uint32_t lba);
 

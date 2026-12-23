@@ -213,9 +213,16 @@ void herc_CdRead(CPUState* cpu) {
 
     uint32_t lba = s_current_seek_lba;
     uint32_t transferred = 0;
+    bool started_in_file = false;
     static const uint8_t s_zero[HERC_FS_SECTOR_SIZE] = {0};
     static int s_last_skipped_mv = -1;
     static int s_last_skipped_xa = -1;
+
+    /* Invalidate any prior staged image overlapping the destination buffer BEFORE reading,
+     * so herc_loader_stage_image() triggered during this read is NOT wiped afterwards. */
+    if (sectors) {
+        herc_loader_on_mem_write(buf, sectors * HERC_FS_SECTOR_SIZE);
+    }
 
     while (transferred < sectors) {
         uint32_t cur_lba = lba + transferred;
@@ -224,6 +231,7 @@ void herc_CdRead(CPUState* cpu) {
         int file_id = herc_fs_find_by_lba(cur_lba, &sec_off);
 
         if (file_id >= 0) {
+            if (transferred == 0) started_in_file = true;
             const HercFileInfo *fi = herc_fs_file_info(file_id);
             uint32_t rem_file = fi->sector_count - sec_off;
             uint32_t rem_req = sectors - transferred;
@@ -231,6 +239,20 @@ void herc_CdRead(CPUState* cpu) {
             uint32_t got = herc_fs_read_file_sectors(file_id, sec_off, want, dst);
             if (!got) break;
             transferred += got;
+            continue;
+        }
+
+        /* Trailing ISO9660 directory/padding sector inside the packed Form 1 range,
+         * encountered while finishing a read that started on a valid file_id
+         * (e.g. LD/LD.0 reading 17 sectors across gap LBA 5656 before LV/L0.1). */
+        if (started_in_file && herc_fs_is_packed_gap(cur_lba)) {
+            static uint32_t s_last_gap_lba = 0;
+            if (cur_lba != s_last_gap_lba) {
+                HERR("[FS] trailing ISO gap LBA %lu read from pack\n", (unsigned long)cur_lba);
+                s_last_gap_lba = cur_lba;
+            }
+            if (!herc_fs_read_gap_sector(cur_lba, dst)) break;
+            transferred += 1;
             continue;
         }
 
@@ -282,12 +304,11 @@ void herc_CdRead(CPUState* cpu) {
     s_current_read_lba = lba + transferred;
     s_current_seek_lba = s_current_read_lba;
 
-    if (transferred) {
-        herc_loader_on_mem_write(buf, transferred * HERC_FS_SECTOR_SIZE);
 #ifndef HERC_NO_LEGACY_SIGNATURES
+    if (transferred) {
         n64_notify_mem_write(buf, transferred * HERC_FS_SECTOR_SIZE);
-#endif
     }
+#endif
     if (transferred != sectors) {
         cpu->gpr[2] = 0;
         return;
