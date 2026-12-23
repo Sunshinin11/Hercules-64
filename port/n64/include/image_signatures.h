@@ -1,10 +1,56 @@
-/* Auto-generated image signatures and entry table for N64 dynamic image switching */
+/* Auto-generated image descriptor table for N64 loader-decided image switching */
 #ifndef IMAGE_SIGNATURES_H
 #define IMAGE_SIGNATURES_H
 
 #include <stdint.h>
 #include <stdbool.h>
 
+/* Clean loader-decided descriptors (no memory signature fields) */
+typedef struct {
+    const char* name;
+    const char* file_path;
+    uint32_t engine_id;
+    uint32_t vram_base;
+    uint32_t gp;
+    uint32_t main_entry;
+    uint32_t byte_size;
+} EngineImageInfo;
+
+typedef struct {
+    const char* name;
+    const char* file_path;
+    uint32_t level_id;
+    uint32_t vram_base;
+    uint32_t byte_size;
+} OverlayImageInfo;
+
+#define HERC_ENGINE1_LEVEL_BASE 0x80074a14u
+#define HERC_ENGINE3_LEVEL_BASE 0x80068468u
+#define HERC_ENGINE_VRAM_BASE   0x80038350u
+
+#define NUM_ENGINE_DESCRIPTORS 3
+static const EngineImageInfo k_engine_descriptors[NUM_ENGINE_DESCRIPTORS] = {
+    { "TITLE", "EX/TITLE.", 3u, 0x80038350u, 0x8007a884u, 0x8005055cu, 290816u },
+    { "ENGINE1", "EX/ENGINE1.", 1u, 0x80038350u, 0x80072048u, 0x80038414u, 249856u },
+    { "ENGINE3", "EX/ENGINE3.", 2u, 0x80038350u, 0x8006511cu, 0x80038414u, 198656u },
+};
+
+#define NUM_OVERLAY_DESCRIPTORS 11
+static const OverlayImageInfo k_overlay_descriptors[NUM_OVERLAY_DESCRIPTORS] = {
+    { "OV1", "OV/OV1.", 1u, 0x80074a14u, 53806u },
+    { "OV2", "OV/OV2.", 2u, 0x80068468u, 46572u },
+    { "OV3", "OV/OV3.", 3u, 0x80074a14u, 49084u },
+    { "OV4", "OV/OV4.", 4u, 0x80074a14u, 8u },
+    { "OV5", "OV/OV5.", 5u, 0x80074a14u, 50292u },
+    { "OV6", "OV/OV6.", 6u, 0x80074a14u, 40908u },
+    { "OV7", "OV/OV7.", 7u, 0x80074a14u, 24900u },
+    { "OV8", "OV/OV8.", 8u, 0x80068468u, 36656u },
+    { "OV9", "OV/OV9.", 9u, 0x80074a14u, 48600u },
+    { "OV10", "OV/OV10.", 10u, 0x80068468u, 46588u },
+    { "OV11", "OV/OV11.", 11u, 0x80074a14u, 25144u },
+};
+
+#ifndef HERC_NO_LEGACY_SIGNATURES
 typedef struct {
     const char* name;
     uint32_t engine_id;
@@ -21,9 +67,6 @@ typedef struct {
     uint32_t header_words;
     uint32_t cart_lba, cart_bytes;
 } ImageSignature;
-
-#define HERC_ENGINE1_LEVEL_BASE 0x80074a14u
-#define HERC_ENGINE3_LEVEL_BASE 0x80068468u
 
 #define NUM_ENGINE_SIGNATURES 3
 static const ImageSignature k_engine_signatures[NUM_ENGINE_SIGNATURES] = {
@@ -46,5 +89,6 @@ static const ImageSignature k_overlay_signatures[NUM_OVERLAY_SIGNATURES] = {
     { "OV10", 0u, 10u, 0x80068468u, 0x00000000u, 0x00000001u, 0x00000002u, 0x00000001u, 0x100u, 0x00000007u, 0x00000000u, 0x00000000u, 4u, 627u, 46588u },
     { "OV11", 0u, 11u, 0x80074a14u, 0x8007679cu, 0x80076824u, 0x80076870u, 0x800768c8u, 0x100u, 0x0006000du, 0x00000000u, 0x00000000u, 4u, 650u, 25144u },
 };
+#endif /* HERC_NO_LEGACY_SIGNATURES */
 
 #endif /* IMAGE_SIGNATURES_H */
