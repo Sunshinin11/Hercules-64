@@ -163,6 +163,8 @@ static uint32_t s_frame_counter = 0;
 
 #ifdef HERC_TEXTURE_TRACE
 static uint32_t s_texture_trace_epoch;
+static uint32_t s_runtime_block_converts;
+static uint32_t s_runtime_pal_converts;
 
 static uint32_t texture_trace_byte(uint32_t crc, uint8_t byte) {
     crc ^= byte;
@@ -774,15 +776,22 @@ static PalEntry* pal_cache_get(uint16_t clut, int format) {
     p->y = (int16_t)y;
     s_pal_map[map_idx] = (int16_t)best;
     const int n = format == 0 ? 16 : 256;
-    uint16_t row[256];
-    herc_atlas_read_words(x, y, n, row);
-    if (!herc_atlas_read_palette(row, x, y, format, p->tlut)) {
-        for (int i = 0; i < n; i++) {
-            uint16_t c15 = row[i];
-            uint16_t c = ps1_to_rdp_color(c15);
-            p->tlut[i] = c;
-            p->opq[i] = (c15 & 0x8000) ? 0 : c;
-            p->stp[i] = (c15 & 0x8000) ? c : 0;
+    bool from_atlas = herc_atlas_get_bound_palette(x, y, format, p->tlut);
+    if (!from_atlas) {
+        uint16_t row[256];
+        herc_atlas_read_words(x, y, n, row);
+        from_atlas = herc_atlas_read_palette(row, x, y, format, p->tlut);
+        if (!from_atlas) {
+#ifdef HERC_TEXTURE_TRACE
+            s_runtime_pal_converts++;
+#endif
+            for (int i = 0; i < n; i++) {
+                uint16_t c15 = row[i];
+                uint16_t c = ps1_to_rdp_color(c15);
+                p->tlut[i] = c;
+                p->opq[i] = (c15 & 0x8000) ? 0 : c;
+                p->stp[i] = (c15 & 0x8000) ? c : 0;
+            }
         }
     }
     /* O RDP le a RAM direto: descarregar o cache de dados da CPU */
@@ -854,6 +863,9 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
     const int words = 16 << format;
     const int w0 = page_x + bu / (4 >> format);
     if (!herc_atlas_read_tile(w0, page_y + bv, format, e->data)) {
+#ifdef HERC_TEXTURE_TRACE
+        s_runtime_block_converts++;
+#endif
         uint16_t source[64];
         uint16_t *out = (uint16_t *)e->data;
         if (format == 0) {
@@ -1344,6 +1356,56 @@ static void apply_mode_packet(uint8_t code, const uint32_t *words, uint32_t len)
         apply_draw_scissor(false);
     s_drawenv_gen++;
 }
+static void draw_flat_gouraud_poly(bool is_quad, bool is_gouraud,
+                                   const int16_t x[4], const int16_t y[4],
+                                   const uint8_t colors[4][3]) {
+    if (is_gouraud) {
+        if (is_quad) s_prim_hist.poly_g4++; else s_prim_hist.poly_g3++;
+        rdpq_set_mode_standard();
+        rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
+        float v[4][6];
+        int nv = is_quad ? 4 : 3;
+        for (int i = 0; i < nv; i++) {
+            v[i][0] = (float)x[i];
+            v[i][1] = (float)y[i];
+            v[i][2] = colors[i][0] * (1.0f / 255.0f);
+            v[i][3] = colors[i][1] * (1.0f / 255.0f);
+            v[i][4] = colors[i][2] * (1.0f / 255.0f);
+            v[i][5] = 1.0f;
+        }
+        rdpq_triangle(&TRIFMT_SHADE, v[0], v[1], v[2]);
+        if (is_quad) rdpq_triangle(&TRIFMT_SHADE, v[1], v[3], v[2]);
+    } else {
+        if (is_quad) s_prim_hist.poly_f4++; else s_prim_hist.poly_f3++;
+        rdpq_set_mode_standard();
+        rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+        rdpq_set_prim_color(RGBA32(colors[0][0], colors[0][1], colors[0][2], 255));
+        float v0[2] = { (float)x[0], (float)y[0] };
+        float v1[2] = { (float)x[1], (float)y[1] };
+        float v2[2] = { (float)x[2], (float)y[2] };
+        rdpq_triangle(&TRIFMT_FILL, v0, v1, v2);
+        if (is_quad) {
+            float v3[2] = { (float)x[3], (float)y[3] };
+            rdpq_triangle(&TRIFMT_FILL, v1, v3, v2);
+        }
+    }
+}
+
+static void draw_tile_rect(int16_t x0, int16_t y0, int16_t w, int16_t h,
+                           uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code) {
+    if (w <= 0 || h <= 0) return;
+    if ((code & 2) != 0) {
+        rdpq_set_mode_standard();
+        rdpq_set_prim_color(RGBA32(r0, g0, b0, 255));
+        rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
+        rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, IN_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
+        rdpq_fill_rectangle(x0, y0, x0 + w, y0 + h);
+    } else {
+        rdpq_set_mode_fill(RGBA32(r0, g0, b0, 255));
+        rdpq_fill_rectangle(x0, y0, x0 + w, y0 + h);
+    }
+}
+
 static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
     /* SetDrawMove prefixes the VRAM copy command with a texture-cache flush. */
     if (code == 0x01 && len == 5) {
@@ -1388,107 +1450,42 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
         uint8_t b0 = n64_mem_read_u8(p + 6);
 
         if (!is_tex) {
+            int16_t x[4] = {0}, y[4] = {0};
+            uint8_t colors[4][3] = {{r0, g0, b0}};
             if (is_gouraud) {
-                if (!is_quad) {
-                    /* POLY_G3 */
-                    s_prim_hist.poly_g3++;
-                    int16_t x0 = (int16_t)n64_mem_read_u16(p + 8) + ofx;
-                    int16_t y0 = (int16_t)n64_mem_read_u16(p + 10) + ofy;
-
-                    uint8_t r1 = n64_mem_read_u8(p + 12);
-                    uint8_t g1 = n64_mem_read_u8(p + 13);
-                    uint8_t b1 = n64_mem_read_u8(p + 14);
-                    int16_t x1 = (int16_t)n64_mem_read_u16(p + 16) + ofx;
-                    int16_t y1 = (int16_t)n64_mem_read_u16(p + 18) + ofy;
-
-                    uint8_t r2 = n64_mem_read_u8(p + 20);
-                    uint8_t g2 = n64_mem_read_u8(p + 21);
-                    uint8_t b2 = n64_mem_read_u8(p + 22);
-                    int16_t x2 = (int16_t)n64_mem_read_u16(p + 24) + ofx;
-                    int16_t y2 = (int16_t)n64_mem_read_u16(p + 26) + ofy;
-
-                    rdpq_set_mode_standard();
-                    rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
-                    float v0[6] = { (float)x0, (float)y0, r0 * (1.0f / 255.0f), g0 * (1.0f / 255.0f), b0 * (1.0f / 255.0f), 1.0f };
-                    float v1[6] = { (float)x1, (float)y1, r1 * (1.0f / 255.0f), g1 * (1.0f / 255.0f), b1 * (1.0f / 255.0f), 1.0f };
-                    float v2[6] = { (float)x2, (float)y2, r2 * (1.0f / 255.0f), g2 * (1.0f / 255.0f), b2 * (1.0f / 255.0f), 1.0f };
-                    rdpq_triangle(&TRIFMT_SHADE, v0, v1, v2);
-                } else {
-                    /* POLY_G4 */
-                    s_prim_hist.poly_g4++;
-                    int16_t x0 = (int16_t)n64_mem_read_u16(p + 8) + ofx;
-                    int16_t y0 = (int16_t)n64_mem_read_u16(p + 10) + ofy;
-
-                    uint8_t r1 = n64_mem_read_u8(p + 12);
-                    uint8_t g1 = n64_mem_read_u8(p + 13);
-                    uint8_t b1 = n64_mem_read_u8(p + 14);
-                    int16_t x1 = (int16_t)n64_mem_read_u16(p + 16) + ofx;
-                    int16_t y1 = (int16_t)n64_mem_read_u16(p + 18) + ofy;
-
-                    uint8_t r2 = n64_mem_read_u8(p + 20);
-                    uint8_t g2 = n64_mem_read_u8(p + 21);
-                    uint8_t b2 = n64_mem_read_u8(p + 22);
-                    int16_t x2 = (int16_t)n64_mem_read_u16(p + 24) + ofx;
-                    int16_t y2 = (int16_t)n64_mem_read_u16(p + 26) + ofy;
-
-                    uint8_t r3 = n64_mem_read_u8(p + 28);
-                    uint8_t g3 = n64_mem_read_u8(p + 29);
-                    uint8_t b3 = n64_mem_read_u8(p + 30);
-                    int16_t x3 = (int16_t)n64_mem_read_u16(p + 32) + ofx;
-                    int16_t y3 = (int16_t)n64_mem_read_u16(p + 34) + ofy;
-
-                    rdpq_set_mode_standard();
-                    rdpq_mode_combiner(RDPQ_COMBINER_SHADE);
-                    float v0[6] = { (float)x0, (float)y0, r0 * (1.0f / 255.0f), g0 * (1.0f / 255.0f), b0 * (1.0f / 255.0f), 1.0f };
-                    float v1[6] = { (float)x1, (float)y1, r1 * (1.0f / 255.0f), g1 * (1.0f / 255.0f), b1 * (1.0f / 255.0f), 1.0f };
-                    float v2[6] = { (float)x2, (float)y2, r2 * (1.0f / 255.0f), g2 * (1.0f / 255.0f), b2 * (1.0f / 255.0f), 1.0f };
-                    float v3[6] = { (float)x3, (float)y3, r3 * (1.0f / 255.0f), g3 * (1.0f / 255.0f), b3 * (1.0f / 255.0f), 1.0f };
-                    rdpq_triangle(&TRIFMT_SHADE, v0, v1, v2);
-                    rdpq_triangle(&TRIFMT_SHADE, v1, v3, v2);
+                x[0] = (int16_t)n64_mem_read_u16(p + 8) + ofx;
+                y[0] = (int16_t)n64_mem_read_u16(p + 10) + ofy;
+                colors[1][0] = n64_mem_read_u8(p + 12);
+                colors[1][1] = n64_mem_read_u8(p + 13);
+                colors[1][2] = n64_mem_read_u8(p + 14);
+                x[1] = (int16_t)n64_mem_read_u16(p + 16) + ofx;
+                y[1] = (int16_t)n64_mem_read_u16(p + 18) + ofy;
+                colors[2][0] = n64_mem_read_u8(p + 20);
+                colors[2][1] = n64_mem_read_u8(p + 21);
+                colors[2][2] = n64_mem_read_u8(p + 22);
+                x[2] = (int16_t)n64_mem_read_u16(p + 24) + ofx;
+                y[2] = (int16_t)n64_mem_read_u16(p + 26) + ofy;
+                if (is_quad) {
+                    colors[3][0] = n64_mem_read_u8(p + 28);
+                    colors[3][1] = n64_mem_read_u8(p + 29);
+                    colors[3][2] = n64_mem_read_u8(p + 30);
+                    x[3] = (int16_t)n64_mem_read_u16(p + 32) + ofx;
+                    y[3] = (int16_t)n64_mem_read_u16(p + 34) + ofy;
                 }
-                return;
             } else {
-                if (!is_quad) {
-                    /* POLY_F3 */
-                    s_prim_hist.poly_f3++;
-                    int16_t x0 = (int16_t)n64_mem_read_u16(p + 8) + ofx;
-                    int16_t y0 = (int16_t)n64_mem_read_u16(p + 10) + ofy;
-                    int16_t x1 = (int16_t)n64_mem_read_u16(p + 12) + ofx;
-                    int16_t y1 = (int16_t)n64_mem_read_u16(p + 14) + ofy;
-                    int16_t x2 = (int16_t)n64_mem_read_u16(p + 16) + ofx;
-                    int16_t y2 = (int16_t)n64_mem_read_u16(p + 18) + ofy;
-
-                    rdpq_set_mode_standard();
-                    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
-                    rdpq_set_prim_color(RGBA32(r0, g0, b0, 255));
-                    float v0[2] = { (float)x0, (float)y0 };
-                    float v1[2] = { (float)x1, (float)y1 };
-                    float v2[2] = { (float)x2, (float)y2 };
-                    rdpq_triangle(&TRIFMT_FILL, v0, v1, v2);
-                } else {
-                    /* POLY_F4 */
-                    s_prim_hist.poly_f4++;
-                    int16_t x0 = (int16_t)n64_mem_read_u16(p + 8) + ofx;
-                    int16_t y0 = (int16_t)n64_mem_read_u16(p + 10) + ofy;
-                    int16_t x1 = (int16_t)n64_mem_read_u16(p + 12) + ofx;
-                    int16_t y1 = (int16_t)n64_mem_read_u16(p + 14) + ofy;
-                    int16_t x2 = (int16_t)n64_mem_read_u16(p + 16) + ofx;
-                    int16_t y2 = (int16_t)n64_mem_read_u16(p + 18) + ofy;
-                    int16_t x3 = (int16_t)n64_mem_read_u16(p + 20) + ofx;
-                    int16_t y3 = (int16_t)n64_mem_read_u16(p + 22) + ofy;
-
-                    rdpq_set_mode_standard();
-                    rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
-                    rdpq_set_prim_color(RGBA32(r0, g0, b0, 255));
-                    float v0[2] = { (float)x0, (float)y0 };
-                    float v1[2] = { (float)x1, (float)y1 };
-                    float v2[2] = { (float)x2, (float)y2 };
-                    float v3[2] = { (float)x3, (float)y3 };
-                    rdpq_triangle(&TRIFMT_FILL, v0, v1, v2);
-                    rdpq_triangle(&TRIFMT_FILL, v1, v3, v2);
+                x[0] = (int16_t)n64_mem_read_u16(p + 8) + ofx;
+                y[0] = (int16_t)n64_mem_read_u16(p + 10) + ofy;
+                x[1] = (int16_t)n64_mem_read_u16(p + 12) + ofx;
+                y[1] = (int16_t)n64_mem_read_u16(p + 14) + ofy;
+                x[2] = (int16_t)n64_mem_read_u16(p + 16) + ofx;
+                y[2] = (int16_t)n64_mem_read_u16(p + 18) + ofy;
+                if (is_quad) {
+                    x[3] = (int16_t)n64_mem_read_u16(p + 20) + ofx;
+                    y[3] = (int16_t)n64_mem_read_u16(p + 22) + ofy;
                 }
-                return;
             }
+            draw_flat_gouraud_poly(is_quad, is_gouraud, x, y, colors);
+            return;
         } else {
             /* FT packets store XY/UV pairs. GT packets also store a color before each XY. */
             int vertex_count = is_quad ? 4 : 3;
@@ -1585,16 +1582,7 @@ static void draw_primitive(uint32_t p, uint8_t code, uint32_t len) {
         if (w <= 0 || h <= 0) return;
 
         if (!tex) {
-            if ((code & 2) != 0) {
-                rdpq_set_mode_standard();
-                rdpq_set_prim_color(RGBA32(r0, g0, b0, 255));
-                rdpq_mode_combiner(RDPQ_COMBINER_FLAT);
-                rdpq_mode_blender(RDPQ_BLENDER((IN_RGB, IN_ALPHA, MEMORY_RGB, INV_MUX_ALPHA)));
-                rdpq_fill_rectangle(x0, y0, x0 + w, y0 + h);
-            } else {
-                rdpq_set_mode_fill(RGBA32(r0, g0, b0, 255));
-                rdpq_fill_rectangle(x0, y0, x0 + w, y0 + h);
-            }
+            draw_tile_rect(x0, y0, w, h, r0, g0, b0, code);
         } else {
 #ifdef HERC_DEBUG_LOG
             static int s_sprt_diag_count = 0;
@@ -2203,8 +2191,11 @@ static inline void native_ot_link(int idx, int16_t *head_slot, uint32_t key) {
     }
 }
 
-/* Drawing-state packets (DR_MODE, DR_AREA, DR_OFFSET) linked by AddPrim become native
- * records applied at the same position of the ordering table. */
+/* Drawing-state packets (DR_MODE, DR_AREA, DR_OFFSET, VRAM move) and
+ * general primitives (TILE/SPRT/POLY) linked by AddPrim/AddPrims/inline addPrim
+ * become native records applied at the exact same position of the ordering table. */
+#define NATIVE_POLY_RECORD 0xFCu
+#define NATIVE_TILE_RECORD 0xFDu
 #define NATIVE_MODE_RECORD 0xFEu
 static bool native_mode_push(uint32_t ot_slot_addr, uint8_t code, const uint32_t *words, uint32_t len) {
     if (s_ot_count >= NATIVE_OT_POOL_SIZE || len == 0 || len > 4) return false;
@@ -2219,6 +2210,203 @@ static bool native_mode_push(uint32_t ot_slot_addr, uint8_t code, const uint32_t
     for (uint32_t i = 0; i < len; i++) e->rgba[i] = words[i];
     native_ot_link(idx, head_slot, key);
     return true;
+}
+
+static bool native_full_push(uint32_t ot_slot_addr, uint8_t tag, const HercNativePrim *p) {
+    if (s_ot_count >= NATIVE_OT_POOL_SIZE || s_ot_full_count >= NATIVE_OT_FULL_SIZE)
+        return false;
+    uint32_t key;
+    int16_t *head_slot = native_ot_head_for(ot_slot_addr, &key);
+    int idx = s_ot_count++;
+    NativeOtEntry *e = &s_ot_pool[idx];
+    e->n_verts = tag;
+    e->code = p->code;
+    e->full = (int16_t)s_ot_full_count;
+    s_ot_full[s_ot_full_count++] = *p;
+    native_ot_link(idx, head_slot, key);
+    return true;
+}
+
+static bool native_prim_eligible(uint32_t p_addr, uint8_t *out_code, uint32_t *out_len) {
+    if (!p_addr) return false;
+    p_addr = 0x80000000u | (p_addr & 0x00FFFFFFu);
+    uint32_t tag = n64_mem_read_u32(p_addr);
+    uint32_t len = (tag >> 24) & 0xFFu;
+    if (len == 0) return true;
+    uint8_t code = n64_mem_read_u8(p_addr + 7);
+    if (out_code) *out_code = code;
+    if (out_len) *out_len = len;
+    if (code >= 0xE1 && code <= 0xE5 && len <= 4) return true;
+    if (code == 0x01 && len == 5) return true;
+    if (code == 0x80 && len >= 4) return true;
+    uint8_t type = code & 0xF0u;
+    if (type == 0x20 || type == 0x30) {
+        bool is_quad = (code & 0x08u) != 0;
+        bool is_tex = (code & 0x04u) != 0;
+        bool is_gouraud = (code & 0x10u) != 0;
+        if (!is_tex) {
+            uint32_t need = is_gouraud ? (is_quad ? 8u : 6u) : (is_quad ? 5u : 4u);
+            return len >= need;
+        }
+        int vc = is_quad ? 4 : 3;
+        int stride = is_gouraud ? 12 : 8;
+        uint32_t words = (uint32_t)(vc * stride + (is_gouraud ? 0 : 4)) / 4u;
+        return len >= words;
+    }
+    if (type == 0x60 || type == 0x70) {
+        uint8_t kind = code & 0xFCu;
+        if (kind == 0x60) return len >= 3;
+        if (kind == 0x64) return len >= 4;
+        if (kind == 0x68 || kind == 0x70 || kind == 0x78) return len >= 2;
+        if (kind == 0x74 || kind == 0x7C) return len >= 3;
+    }
+    return false;
+}
+
+bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
+#ifdef HERC_LEGACY_PACKETS
+    (void)ot_slot_addr; (void)p_addr;
+    return false;
+#else
+    if (!ot_slot_addr || !p_addr) return false;
+    p_addr = 0x80000000u | (p_addr & 0x00FFFFFFu);
+    uint32_t tag = n64_mem_read_u32(p_addr);
+    uint32_t len = (tag >> 24) & 0xFFu;
+    if (len == 0) return true; /* empty node */
+    uint8_t code = n64_mem_read_u8(p_addr + 7);
+    if (code >= 0xE1 && code <= 0xE5 && len <= 4) {
+        uint32_t words[4];
+        for (uint32_t i = 0; i < len; i++) words[i] = n64_mem_read_u32(p_addr + 4 + i * 4);
+        return native_mode_push(ot_slot_addr, code, words, len);
+    }
+#ifdef HERC_NATIVE_OT_CHECK
+    return false;
+#else
+    if (code == 0x01 && len == 5) {
+        p_addr += 4;
+        code = n64_mem_read_u8(p_addr + 7);
+        len = 4;
+    }
+    if (code == 0x80 && len >= 4) {
+        uint32_t words[4];
+        for (uint32_t i = 0; i < 4; i++) words[i] = n64_mem_read_u32(p_addr + 4 + i * 4);
+        return native_mode_push(ot_slot_addr, 0x80, words, 4);
+    }
+    uint8_t type = code & 0xF0u;
+    if (type == 0x20 || type == 0x30) {
+        bool is_quad = (code & 0x08u) != 0;
+        bool is_tex = (code & 0x04u) != 0;
+        bool is_gouraud = (code & 0x10u) != 0;
+        HercNativePrim prim;
+        memset(&prim, 0, sizeof(prim));
+        prim.code = code;
+        prim.n_verts = is_quad ? 4 : 3;
+        prim.colors[0][0] = n64_mem_read_u8(p_addr + 4);
+        prim.colors[0][1] = n64_mem_read_u8(p_addr + 5);
+        prim.colors[0][2] = n64_mem_read_u8(p_addr + 6);
+        if (!is_tex) {
+            uint32_t need = is_gouraud ? (is_quad ? 8u : 6u) : (is_quad ? 5u : 4u);
+            if (len < need) return false;
+            if (is_gouraud) {
+                for (int i = 0; i < prim.n_verts; i++) {
+                    uint32_t xy = p_addr + 8 + (uint32_t)i * 8u;
+                    prim.x[i] = (int16_t)n64_mem_read_u16(xy);
+                    prim.y[i] = (int16_t)n64_mem_read_u16(xy + 2);
+                    if (i != 0) {
+                        prim.colors[i][0] = n64_mem_read_u8(xy - 4);
+                        prim.colors[i][1] = n64_mem_read_u8(xy - 3);
+                        prim.colors[i][2] = n64_mem_read_u8(xy - 2);
+                    }
+                }
+            } else {
+                for (int i = 0; i < prim.n_verts; i++) {
+                    uint32_t xy = p_addr + 8 + (uint32_t)i * 4u;
+                    prim.x[i] = (int16_t)n64_mem_read_u16(xy);
+                    prim.y[i] = (int16_t)n64_mem_read_u16(xy + 2);
+                }
+            }
+            return native_full_push(ot_slot_addr, NATIVE_POLY_RECORD, &prim);
+        }
+        int stride = is_gouraud ? 12 : 8;
+        uint32_t words = (uint32_t)(prim.n_verts * stride + (is_gouraud ? 0 : 4)) / 4u;
+        if (len < words) return false;
+        uint32_t first_xy = p_addr + 8;
+        prim.clut = n64_mem_read_u16(first_xy + 6);
+        prim.tpage = n64_mem_read_u16(first_xy + (uint32_t)stride + 6);
+        for (int i = 0; i < prim.n_verts; i++) {
+            uint32_t xy = first_xy + (uint32_t)(i * stride);
+            prim.x[i] = (int16_t)n64_mem_read_u16(xy);
+            prim.y[i] = (int16_t)n64_mem_read_u16(xy + 2);
+            prim.u[i] = n64_mem_read_u8(xy + 4);
+            prim.v[i] = n64_mem_read_u8(xy + 5);
+            if (is_gouraud && i != 0) {
+                prim.colors[i][0] = n64_mem_read_u8(xy - 4);
+                prim.colors[i][1] = n64_mem_read_u8(xy - 3);
+                prim.colors[i][2] = n64_mem_read_u8(xy - 2);
+            }
+        }
+        return herc_native_ot_push(ot_slot_addr, &prim);
+    }
+    if (type == 0x60 || type == 0x70) {
+        uint8_t kind = code & 0xFCu;
+        bool tex = (kind == 0x64 || kind == 0x74 || kind == 0x7C);
+        int16_t w = 0, h = 0;
+        uint8_t u0 = 0, v0 = 0;
+        uint16_t clut = 0;
+        if (kind == 0x60) {
+            if (len < 3) return false;
+            w = (int16_t)n64_mem_read_u16(p_addr + 12);
+            h = (int16_t)n64_mem_read_u16(p_addr + 14);
+        } else if (kind == 0x64) {
+            if (len < 4) return false;
+            u0 = n64_mem_read_u8(p_addr + 12);
+            v0 = n64_mem_read_u8(p_addr + 13);
+            clut = n64_mem_read_u16(p_addr + 14);
+            w = (int16_t)n64_mem_read_u16(p_addr + 16);
+            h = (int16_t)n64_mem_read_u16(p_addr + 18);
+        } else if (kind == 0x68) {
+            if (len < 2) return false;
+            w = h = 1;
+        } else if (kind == 0x70) {
+            if (len < 2) return false;
+            w = h = 8;
+        } else if (kind == 0x74) {
+            if (len < 3) return false;
+            u0 = n64_mem_read_u8(p_addr + 12);
+            v0 = n64_mem_read_u8(p_addr + 13);
+            clut = n64_mem_read_u16(p_addr + 14);
+            w = h = 8;
+        } else if (kind == 0x78) {
+            if (len < 2) return false;
+            w = h = 16;
+        } else if (kind == 0x7C) {
+            if (len < 3) return false;
+            u0 = n64_mem_read_u8(p_addr + 12);
+            v0 = n64_mem_read_u8(p_addr + 13);
+            clut = n64_mem_read_u16(p_addr + 14);
+            w = h = 16;
+        } else {
+            return false;
+        }
+        HercNativePrim prim;
+        memset(&prim, 0, sizeof(prim));
+        prim.code = code;
+        prim.colors[0][0] = n64_mem_read_u8(p_addr + 4);
+        prim.colors[0][1] = n64_mem_read_u8(p_addr + 5);
+        prim.colors[0][2] = n64_mem_read_u8(p_addr + 6);
+        prim.x[0] = (int16_t)n64_mem_read_u16(p_addr + 8);
+        prim.y[0] = (int16_t)n64_mem_read_u16(p_addr + 10);
+        prim.x[1] = w;
+        prim.y[1] = h;
+        prim.u[0] = u0;
+        prim.v[0] = v0;
+        prim.clut = clut;
+        return tex ? herc_native_ot_push(ot_slot_addr, &prim)
+                   : native_full_push(ot_slot_addr, NATIVE_TILE_RECORD, &prim);
+    }
+    return false;
+#endif
+#endif
 }
 #ifdef HERC_PROF
 static bool native_ot_push_impl(uint32_t ot_slot_addr, const HercNativePrim *p);
@@ -2330,8 +2518,42 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 
 static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
     if (e->n_verts == NATIVE_MODE_RECORD) {
+        if (e->code == 0x80 && e->passes >= 4) {
+            uint32_t src = e->rgba[1], dst = e->rgba[2], sz = e->rgba[3];
+            move_image((int16_t)(src & 0xFFFFu), (int16_t)(src >> 16),
+                       (int16_t)(sz & 0xFFFFu), (int16_t)(sz >> 16),
+                       (int16_t)(dst & 0xFFFFu), (int16_t)(dst >> 16));
+        } else {
+            psyq_ensure_rdpq_attached();
+            apply_mode_packet(e->code, e->rgba, e->passes);
+        }
+        return;
+    }
+    if (e->n_verts == NATIVE_TILE_RECORD) {
+        const HercNativePrim *np = &s_ot_full[e->full];
+        uint8_t kind = np->code & 0xFCu;
+        if (kind == 0x60) s_prim_hist.tile++;
+        else if (kind == 0x68) s_prim_hist.tile_1++;
+        else if (kind == 0x70) s_prim_hist.tile_8++;
+        else if (kind == 0x78) s_prim_hist.tile_16++;
+        s_prims_since_present = true;
         psyq_ensure_rdpq_attached();
-        apply_mode_packet(e->code, e->rgba, e->passes);
+        ps_invalidate();
+        draw_tile_rect(np->x[0] + ctx->ofx, np->y[0] + ctx->ofy, np->x[1], np->y[1],
+                       np->colors[0][0], np->colors[0][1], np->colors[0][2], np->code);
+        return;
+    }
+    if (e->n_verts == NATIVE_POLY_RECORD) {
+        const HercNativePrim *np = &s_ot_full[e->full];
+        int16_t x[4] = {0}, y[4] = {0};
+        for (int i = 0; i < np->n_verts; i++) {
+            x[i] = np->x[i] + ctx->ofx;
+            y[i] = np->y[i] + ctx->ofy;
+        }
+        s_prims_since_present = true;
+        psyq_ensure_rdpq_attached();
+        ps_invalidate();
+        draw_flat_gouraud_poly(np->n_verts == 4, (np->code & 0x10u) != 0u, x, y, np->colors);
         return;
     }
     const int n_verts = e->n_verts;
@@ -3010,6 +3232,25 @@ void herc_DrawOTag(CPUState* cpu) {
 #ifdef HERC_GUEST_CENSUS
     census_frame(native_drawn);
 #endif
+#ifdef HERC_TEXTURE_TRACE
+    {
+        static uint32_t s_texstats_frames = 0;
+        if (++s_texstats_frames >= 300) {
+            uint32_t bh = 0, bm = 0, th = 0, tm = 0, ph = 0, pm = 0;
+            herc_atlas_get_stats(&bh, &bm, &th, &tm, &ph, &pm);
+            debugf("[TEXSTATS q=%lu] peak_compat_blocks=%u peak_compat_bytes=%u runtime_block_converts=%lu runtime_pal_converts=%lu bind_hit=%lu bind_miss=%lu tile_hit=%lu tile_miss=%lu pal_hit=%lu pal_miss=%lu\n",
+                   (unsigned long)s_frame_counter,
+                   herc_texture_store_peak_blocks(),
+                   herc_texture_store_peak_bytes(),
+                   (unsigned long)s_runtime_block_converts,
+                   (unsigned long)s_runtime_pal_converts,
+                   (unsigned long)bh, (unsigned long)bm,
+                   (unsigned long)th, (unsigned long)tm,
+                   (unsigned long)ph, (unsigned long)pm);
+            s_texstats_frames = 0;
+        }
+    }
+#endif
 #ifdef HERC_PRODUCERS
     if (prod_capture) {
         s_prod_capture_frame = s_frame_counter;
@@ -3094,17 +3335,9 @@ void herc_AddPrim(CPUState* cpu) {
     uint32_t ot = cpu->gpr[4];
     uint32_t p = cpu->gpr[5];
 #ifndef HERC_LEGACY_PACKETS
-    if (ot && p) {
-        uint8_t code = n64_mem_read_u8(p + 7);
-        uint32_t len = n64_mem_read_u32(p) >> 24;
-        if (code >= 0xE1 && code <= 0xE5 && len >= 1 && len <= 4) {
-            uint32_t words[4];
-            for (uint32_t i = 0; i < len; i++) words[i] = n64_mem_read_u32(p + 4 + i * 4);
-            if (native_mode_push(ot, code, words, len)) {
-                cpu->gpr[2] = 0;
-                return;
-            }
-        }
+    if (ot && p && herc_native_add_prim(ot, p)) {
+        cpu->gpr[2] = 0;
+        return;
     }
 #endif
     if (ot && p) {
@@ -3122,6 +3355,34 @@ void herc_AddPrims(CPUState* cpu) {
     uint32_t ot = cpu->gpr[4];
     uint32_t p0 = cpu->gpr[5];
     uint32_t p1 = cpu->gpr[6];
+#ifndef HERC_LEGACY_PACKETS
+    if (ot && p0 && p1) {
+        uint32_t chain[64];
+        int count = 0;
+        uint32_t cur = 0x80000000u | (p0 & 0x00FFFFFFu);
+        uint32_t end = 0x80000000u | (p1 & 0x00FFFFFFu);
+        bool all_ok = true;
+        while (count < 64) {
+            if (!native_prim_eligible(cur, NULL, NULL)) { all_ok = false; break; }
+            chain[count++] = cur;
+            if (cur == end) break;
+            uint32_t next = n64_mem_read_u32(cur) & 0x00FFFFFFu;
+            if (next == 0x00FFFFFFu || next == 0) { all_ok = false; break; }
+            cur = 0x80000000u | next;
+        }
+        if (all_ok && count > 0 && chain[count - 1] == end &&
+            s_ot_count + count <= NATIVE_OT_POOL_SIZE &&
+            s_ot_full_count + count <= NATIVE_OT_FULL_SIZE) {
+            for (int i = count - 1; i >= 0; --i) {
+                bool ok = herc_native_add_prim(ot, chain[i]);
+                assertf(ok, "AddPrims: unexpected push failure");
+                (void)ok;
+            }
+            cpu->gpr[2] = 0;
+            return;
+        }
+    }
+#endif
     if (ot && p0 && p1) {
         uint32_t head = n64_mem_read_u32(ot);
         uint32_t p1_tag = n64_mem_read_u32(p1);
@@ -3168,8 +3429,10 @@ void herc_LoadClut(CPUState* cpu) {
         trace_texture_upload("clut", clut_ptr, x, y, 16, 1, -1);
 #endif
         herc_atlas_prepare_shadow(x, y, 16, 1, true);
-        herc_texture_upload(clut_ptr, x, y, 16, 1);
         tex_cache_invalidate_rect(x, y, 16, 1);
+        if (!herc_atlas_bind_clut(clut_ptr, x, y, 16)) {
+            herc_texture_upload(clut_ptr, x, y, 16, 1);
+        }
     }
     cpu->gpr[2] = (uint32_t)((y << 6) | ((x >> 4) & 0x3F));
 }
