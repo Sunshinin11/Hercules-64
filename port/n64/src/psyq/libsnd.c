@@ -23,7 +23,7 @@ void herc_SsSetMVol(CPUState* cpu) {
 }
 
 void herc_SsSeqPause(CPUState* cpu) {
-    herc_music_stop((short)cpu->gpr[4]);
+    herc_music_pause((short)cpu->gpr[4]);
     HLOG("[PSYQ] SsSeqPause(%ld)\n", (long)cpu->gpr[4]);
     cpu->gpr[2] = 0;
 }
@@ -128,7 +128,11 @@ void herc_SsSeqSetVol(CPUState* cpu) {
 }
 
 void herc_SsSeqGetVol(CPUState* cpu) {
-    cpu->gpr[2] = 0x7F7F;
+    unsigned left = 0, right = 0;
+    bool ok = herc_music_get_volume((short)cpu->gpr[4], &left, &right);
+    if (cpu->gpr[5]) n64_mem_write_u16(cpu->gpr[5], (uint16_t)left);
+    if (cpu->gpr[6]) n64_mem_write_u16(cpu->gpr[6], (uint16_t)right);
+    cpu->gpr[2] = ok ? ((left << 8) | right) : (uint32_t)-1;
 }
 
 void herc_SsSepOpen(CPUState* cpu) {
@@ -251,13 +255,28 @@ void herc_SsUtReverbOn(CPUState* cpu) {
 
 /* Remaining entry points from PsyQ's sequencer and voice API. */
 void herc_SsSeqCalledTbyT(CPUState* cpu)   { cpu->gpr[2] = 0; }
-void herc_SsUtGetDetVVol(CPUState* cpu)    { cpu->gpr[2] = 0; }
+void herc_SsUtGetDetVVol(CPUState* cpu) {
+    int left = 0, right = 0;
+    bool ok = herc_sound_get_voice_volume((short)cpu->gpr[4], &left, &right);
+    if (cpu->gpr[5]) n64_mem_write_u16(cpu->gpr[5], (uint16_t)(int16_t)left);
+    if (cpu->gpr[6]) n64_mem_write_u16(cpu->gpr[6], (uint16_t)(int16_t)right);
+    cpu->gpr[2] = ok ? 0 : (uint32_t)-1;
+}
 void herc_SsUtSetDetVVol(CPUState* cpu) {
     herc_sound_set_voice_volume((short)cpu->gpr[4], (short)cpu->gpr[5], (short)cpu->gpr[6]);
     cpu->gpr[2] = 0;
 }
-void herc_SsUtGetVVol(CPUState* cpu)       { cpu->gpr[2] = 0; }
-void herc_SsUtSetVVol(CPUState* cpu)       { cpu->gpr[2] = 0; }
+void herc_SsUtGetVVol(CPUState* cpu) {
+    int left = 0, right = 0;
+    bool ok = herc_sound_get_voice_volume((short)cpu->gpr[4], &left, &right);
+    if (cpu->gpr[5]) n64_mem_write_u16(cpu->gpr[5], (uint16_t)(int16_t)left);
+    if (cpu->gpr[6]) n64_mem_write_u16(cpu->gpr[6], (uint16_t)(int16_t)right);
+    cpu->gpr[2] = ok ? 0 : (uint32_t)-1;
+}
+void herc_SsUtSetVVol(CPUState* cpu) {
+    herc_sound_set_voice_volume((short)cpu->gpr[4], (short)cpu->gpr[5], (short)cpu->gpr[6]);
+    cpu->gpr[2] = 0;
+}
 void herc_SsUtGetProgAtr(CPUState* cpu) {
     cpu->gpr[2] = herc_sound_get_attribute((uint16_t)cpu->gpr[4], (uint16_t)cpu->gpr[5],
                                           -1, cpu->gpr[6]) ? 0 : (uint32_t)-1;

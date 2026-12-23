@@ -4,6 +4,7 @@
 #include <libdragon.h>
 #include "n64_rt.h"
 #include "herc_psyq.h"
+#include "herc_fs.h"
 #include "image_signatures.h"
 
 /* Critical section: safe single-thread no-op */
@@ -30,6 +31,20 @@ void herc_SetSp(CPUState* cpu) {
     HLOG("[PSYQ] SetSp(0x%08lX) -> old 0x%08lX\n", (unsigned long)cpu->gpr[29], (unsigned long)old_sp);
 }
 
+static void resolve_active_engine(uint32_t pc) {
+    uint32_t pending = herc_loader_pending_engine();
+    if (pending != 0) {
+        herc_loader_activate_engine(pending, pc);
+        return;
+    }
+#ifndef HERC_NO_LEGACY_SIGNATURES
+    /* Compatibility path until trampoline.c calls herc_loader_commit_relocation directly. */
+    n64_check_dirty_images(HERC_ENGINE_VRAM_BASE);
+#else
+    herc_loader_sync_pending(pc);
+#endif
+}
+
 /* Execute sub-program / overlay */
 void herc_Exec(CPUState* cpu) {
     uint32_t exec_ptr = cpu->gpr[4];
@@ -39,6 +54,8 @@ void herc_Exec(CPUState* cpu) {
 
     HLOG("[PSYQ] Exec: pc0=0x%08lX, gp0=0x%08lX, sp0=0x%08lX\n",
            (unsigned long)pc0, (unsigned long)gp0, (unsigned long)sp0);
+
+    resolve_active_engine(pc0);
 
     if (gp0) cpu->gpr[28] = gp0;
     if (sp0) cpu->gpr[29] = sp0;
@@ -59,20 +76,18 @@ void herc_stup2(CPUState* cpu) {
     uint32_t pc = cpu->pc;
     HLOG("[PSYQ] stup2 called (PC=0x%08lX)\n", (unsigned long)pc);
 
-    /* First ensure dirty engine region is identified and resolved */
-    n64_check_dirty_images(0x80038350u);
+    resolve_active_engine(HERC_ENGINE_VRAM_BASE);
 
-    /* Lookup engine entry from generated table */
-    const ImageSignature* eng = NULL;
-    for (int i = 0; i < NUM_ENGINE_SIGNATURES; i++) {
-        if (k_engine_signatures[i].engine_id == g_n64_engine) {
-            eng = &k_engine_signatures[i];
+    const EngineImageInfo* eng = NULL;
+    for (int i = 0; i < NUM_ENGINE_DESCRIPTORS; i++) {
+        if (k_engine_descriptors[i].engine_id == g_n64_engine) {
+            eng = &k_engine_descriptors[i];
             break;
         }
     }
 
     if (!eng) {
-        HLOG("FATAL [IMAGE TRAP]: stup2 called with unknown engine %lu at PC=0x%08lX\n",
+        HERR("FATAL [IMAGE TRAP]: stup2 called with unknown engine %lu at PC=0x%08lX\n",
                (unsigned long)g_n64_engine, (unsigned long)pc);
         n64_trap_bad_pc(pc);
         return;
@@ -126,8 +141,8 @@ void herc_OpenEvent(CPUState* cpu) {
     }
 
     if (slot < 0) {
-        HLOG("[PSYQ ERROR] OpenEvent: out of event descriptors!\n");
-        cpu->gpr[2] = 0;
+        HERR("[PSYQ ERROR] OpenEvent: out of event descriptors!\n");
+        cpu->gpr[2] = 0xFFFFFFFFu;
         return;
     }
 
@@ -176,6 +191,7 @@ void herc_CloseEvent(CPUState* cpu) {
     if (slot < MAX_HERC_EVENTS && s_events[slot].in_use) {
         s_events[slot].in_use = 0;
         s_events[slot].enabled = 0;
+        s_events[slot].status = 0;
         HLOG("[PSYQ] CloseEvent(0x%08lX)\n", (unsigned long)handle);
         cpu->gpr[2] = 1;
     } else {
@@ -195,15 +211,34 @@ void herc_TestEvent(CPUState* cpu) {
     }
 }
 
-/* Entrega um evento aos descritores abertos e habilitados (usado pelo cartao de memoria ausente) */
+/* Clear any stale pending event flags for a given class before posting a new response */
+void herc_event_clear_class(uint32_t class_desc) {
+    for (int i = 0; i < MAX_HERC_EVENTS; i++) {
+        if (s_events[i].in_use && s_events[i].class_desc == class_desc) {
+            s_events[i].status = 0;
+        }
+    }
+}
+
+/* Deliver an event to open and enabled descriptors matching (class_desc, spec) */
 void herc_event_post(uint32_t class_desc, uint32_t spec) {
     for (int i = 0; i < MAX_HERC_EVENTS; i++) {
-        if (s_events[i].in_use && s_events[i].enabled && s_events[i].class_desc == class_desc && s_events[i].spec == spec) s_events[i].status = 1;
+        if (s_events[i].in_use && s_events[i].enabled &&
+            s_events[i].class_desc == class_desc && s_events[i].spec == spec) {
+            s_events[i].status = 1;
+        }
     }
 }
 
 void herc_WaitEvent(CPUState* cpu) {
     uint32_t handle = cpu->gpr[4];
+    uint32_t slot = handle & 0xFFFFu;
     HLOG("[PSYQ] WaitEvent(0x%08lX)\n", (unsigned long)handle);
-    cpu->gpr[2] = 1;
+    if (slot < MAX_HERC_EVENTS && s_events[slot].in_use) {
+        int st = s_events[slot].status;
+        s_events[slot].status = 0;
+        cpu->gpr[2] = st ? 1u : 0u;
+    } else {
+        cpu->gpr[2] = 0;
+    }
 }

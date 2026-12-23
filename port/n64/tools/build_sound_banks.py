@@ -92,6 +92,39 @@ def load_bank(data):
     return asset_id, b"HSB1" + tone_maps + tones, waves
 
 
+def load_bank_details(data):
+    """Return extra PS1 VAB metadata (vab_mvol, program_pans, tone_adsrs, pb_ranges)."""
+    body_offset, vh_offset, end = struct.unpack_from("<3I", data)
+    if not 12 <= body_offset < vh_offset < end <= len(data):
+        raise ValueError("invalid sound resource offsets")
+    vh = data[vh_offset:end]
+    if vh[:4] != b"pBAV":
+        raise ValueError("sound resource has no bank header")
+    programs = struct.unpack_from("<H", vh, 18)[0]
+    vab_mvol = vh[24]
+    program_pans = {}
+    tone_adsrs = {}
+    pb_ranges = {}
+    block = 2080
+    for program in range(128):
+        attributes = vh[32 + program * 16:48 + program * 16]
+        count = attributes[0]
+        if not count:
+            continue
+        program_pans[program] = attributes[4]
+        pb_max = 0
+        for index in range(count):
+            t = vh[block + index * 32:block + (index + 1) * 32]
+            adsr1, adsr2 = struct.unpack_from("<HH", t, 16)
+            tone_adsrs[(program, index)] = (adsr1, adsr2)
+            pb_max = max(pb_max, t[13])
+        pb_ranges[program] = pb_max
+        block += 512
+    if block != 2080 + programs * 512:
+        raise ValueError("programs do not match the bank tone table")
+    return vab_mvol, program_pans, tone_adsrs, pb_ranges
+
+
 def convert_sample(data, key, output, converter, scratch):
     pcm, loop = decode_sample(data)
     if not pcm:

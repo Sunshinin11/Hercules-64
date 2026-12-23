@@ -29,7 +29,7 @@ endif
 N64_TRACE_DISPATCH ?= 0
 
 # Optimization -Os and safe compilation flags
-N64_CFLAGS += -Os -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks -Iinclude -I../versions/SCES-00891/generated_n64 -DN64_TRACE_DISPATCH=$(N64_TRACE_DISPATCH) $(HERC_DEFS)
+N64_CFLAGS += -Os -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks -Iinclude -I../versions/SCES-00891/generated_n64 -DN64_TRACE_DISPATCH=$(N64_TRACE_DISPATCH) -DHERC_NO_LEGACY_SIGNATURES $(HERC_DEFS)
 
 GEN_DIR  := ../versions/SCES-00891/generated_n64
 SRC_DIR  := src
@@ -190,7 +190,7 @@ $(BUILD_DIR)/hercules_n64.msym: $(BUILD_DIR)/hercules_n64.elf $(BUILD_DIR)/hercu
 DFS_MEDIA := $(sort $(wildcard $(N64_MKDFS_ROOT)/* $(N64_MKDFS_ROOT)/*/*))
 $(BUILD_DIR)/herc-assets.list: FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' $(DFS_MEDIA) > $@.tmp
+	$(file >$@.tmp)$(foreach f,$(DFS_MEDIA),$(file >>$@.tmp,$(f)))
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
 

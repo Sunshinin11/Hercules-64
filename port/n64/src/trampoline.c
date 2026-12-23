@@ -2,6 +2,7 @@
 #include <libdragon.h>
 #include "n64_rt.h"
 #include "image_signatures.h"
+#include "herc_fs.h"
 
 CPUState* g_current_cpu = NULL;
 volatile int g_trampoline_depth = 0;
@@ -40,158 +41,22 @@ typedef struct {
 #define DISPATCH_CACHE_SLOTS 4096
 static DispatchSlot s_dispatch_cache[DISPATCH_CACHE_SLOTS];
 
-static bool s_engine_region_dirty = false;
-static bool s_overlay_region_dirty = false;
-static struct {
-    const ImageSignature *image;
-    uint32_t source, size;
-} s_cart_image;
-static const ImageSignature *s_cart_engine, *s_cart_overlay;
-
 void n64_record_cart_image(uint32_t lba, uint32_t dst, uint32_t bytes) {
-    for (unsigned i = 0; i < NUM_ENGINE_SIGNATURES; ++i) {
-        const ImageSignature *image = &k_engine_signatures[i];
-        if (image->cart_lba != lba) continue;
-        s_cart_image.image = NULL;
-        if (bytes <= 2048 || n64_mem_read_u32(dst) != 0x582D5350u ||
-            n64_mem_read_u32(dst + 4) != 0x45584520u ||
-            n64_mem_read_u32(dst + 24) != image->vram_base)
-            return;
-        uint32_t size = n64_mem_read_u32(dst + 28);
-        if (!size || size > bytes - 2048) return;
-        s_cart_image.image = image;
-        s_cart_image.source = dst + 2048;
-        s_cart_image.size = size;
-        return;
-    }
-    for (unsigned i = 0; i < NUM_OVERLAY_SIGNATURES; ++i) {
-        const ImageSignature *image = &k_overlay_signatures[i];
-        if (image->cart_lba != lba) continue;
-        s_cart_image.image = NULL;
-#ifdef HERC_SHOT_FRAMES
-        debugf("[OVREAD] %s source=%08lx bytes=%lu word=%08lx expected=%08lx\n", image->name,
-               (unsigned long)dst, (unsigned long)bytes, (unsigned long)n64_mem_read_u32(dst),
-               (unsigned long)image->word0);
-#endif
-        if (bytes < image->cart_bytes || n64_mem_read_u32(dst) != image->word0) return;
-        s_cart_image.image = image;
-        s_cart_image.source = dst;
-        s_cart_image.size = image->cart_bytes;
-        return;
-    }
+    (void)lba;
+    (void)dst;
+    (void)bytes; /* Staging is performed directly by herc_fs_read_file_sectors(). */
 }
 
 void n64_record_image_relocation(uint32_t dst, uint32_t src, uint32_t bytes) {
-    const ImageSignature *image = s_cart_image.image;
-#ifdef HERC_SHOT_FRAMES
-    if (dst == HERC_ENGINE1_LEVEL_BASE || dst == HERC_ENGINE3_LEVEL_BASE)
-        debugf("[OVMOVE] %s src=%08lx dst=%08lx size=%lu expected-src=%08lx expected-size=%lu\n",
-               image ? image->name : "-", (unsigned long)src, (unsigned long)dst,
-               (unsigned long)bytes, (unsigned long)s_cart_image.source, (unsigned long)s_cart_image.size);
-#endif
-    if (!image || dst != image->vram_base || src != s_cart_image.source)
-        return;
-    /* The level loader rounds the archive's byte count to a whole word. */
-    uint32_t size = s_cart_image.size;
-    if (bytes != size && (image->engine_id || bytes != ((size + 3) & ~3u)))
-        return;
-    if (image->engine_id)
-        s_cart_engine = image;
-    else
-        s_cart_overlay = image;
-    s_cart_image.image = NULL;
+    herc_loader_commit_relocation(dst, src, bytes);
 }
 
 void n64_notify_mem_write(uint32_t dst, uint32_t len) {
-    uint32_t end = dst + len;
-    if (s_cart_image.image && dst < s_cart_image.source + s_cart_image.size && end > s_cart_image.source)
-        s_cart_image.image = NULL;
-    if (s_cart_overlay && dst < s_cart_overlay->vram_base + 16 && end > s_cart_overlay->vram_base)
-        s_cart_overlay = NULL;
-    /* Engine region: 0x80038350 .. 0x80080000 */
-    if (dst < 0x80080000u && end > 0x80038350u) {
-        if (dst < 0x80038360u) s_cart_engine = NULL;
-        s_engine_region_dirty = true;
-    }
-    if (dst < 0x80084000u && end > HERC_ENGINE3_LEVEL_BASE) {
-        s_overlay_region_dirty = true;
-    }
+    herc_loader_on_mem_write(dst, len);
 }
 
 void n64_check_dirty_images(uint32_t pc) {
-    if (s_engine_region_dirty && pc >= 0x80038350u && pc < 0x80080000u) {
-        const ImageSignature *matched = s_cart_engine;
-        s_cart_engine = NULL;
-        if (matched) HERR("[IMG] %s identificado pelo arquivo do cartucho\n", matched->name);
-        uint32_t base = 0x80038350u;
-        uint32_t w0 = n64_mem_read_u32(base + 0);
-        uint32_t w1 = n64_mem_read_u32(base + 4);
-        uint32_t w2 = n64_mem_read_u32(base + 8);
-        uint32_t w3 = n64_mem_read_u32(base + 12);
-        for (int i = 0; !matched && i < NUM_ENGINE_SIGNATURES; i++) {
-            const ImageSignature* sig = &k_engine_signatures[i];
-            if (sig->word0 == w0 && sig->word2 == w2 && sig->word3 == w3) {
-                uint32_t mid_w = n64_mem_read_u32(base + sig->mid_offset);
-                if (mid_w == sig->mid_word) {
-                    matched = sig;
-                    break;
-                }
-            }
-        }
-        if (matched) {
-            if (g_n64_engine != matched->engine_id) {
-                n64_load_engine(matched->engine_id, pc);
-                g_n64_engine = matched->engine_id;
-                if (g_n64_level != 0) {
-                    n64_unload_overlay();
-                }
-                g_n64_level = 0;
-                n64_dispatch_cache_clear();
-                HLOG("[IMAGE SWITCH] Engine matched by signature: %s (engine=%lu) at PC=0x%08lX\n",
-                       matched->name, (unsigned long)matched->engine_id, (unsigned long)pc);
-            }
-            s_engine_region_dirty = false;
-        } else {
-            HERR("FATAL [IMAGE TRAP]: No signature match for engine at 0x80038350! PC=0x%08lX w0=0x%08lX w1=0x%08lX w2=0x%08lX w3=0x%08lX\n",
-                   (unsigned long)pc, (unsigned long)w0, (unsigned long)w1, (unsigned long)w2, (unsigned long)w3);
-            for (int k = 0; k < 48; k++) HERR("[pad ..............................................................................................]\n");
-            n64_trap_bad_pc(pc);
-        }
-    }
-
-    uint32_t overlay_base = g_n64_engine == 1 ? HERC_ENGINE1_LEVEL_BASE : HERC_ENGINE3_LEVEL_BASE;
-    if (s_overlay_region_dirty && g_n64_engine >= 1 && g_n64_engine <= 2 &&
-        pc >= overlay_base && pc < 0x80084000u) {
-        const ImageSignature* matched = s_cart_overlay && s_cart_overlay->vram_base == overlay_base
-                                      ? s_cart_overlay : NULL;
-        s_cart_overlay = NULL;
-        if (matched) HERR("[IMG] %s identificado pelo arquivo do cartucho\n", matched->name);
-        for (int i = 0; !matched && i < NUM_OVERLAY_SIGNATURES; i++) {
-            const ImageSignature* sig = &k_overlay_signatures[i];
-            if (sig->vram_base != overlay_base) continue;
-            if (sig->word0 != n64_mem_read_u32(overlay_base) ||
-                sig->word1 != n64_mem_read_u32(overlay_base + 4)) continue;
-            if (sig->header_words == 4 &&
-                (sig->word2 != n64_mem_read_u32(overlay_base + 8) ||
-                 sig->word3 != n64_mem_read_u32(overlay_base + 12))) continue;
-            if (sig->mid_word == n64_mem_read_u32(overlay_base + sig->mid_offset)) {
-                matched = sig;
-                break;
-            }
-        }
-        if (matched) {
-            n64_load_overlay(matched->level_id, pc);
-            g_n64_level = matched->level_id;
-            s_overlay_region_dirty = false;
-            n64_dispatch_cache_clear();
-            HLOG("[IMAGE SWITCH] Level overlay matched by signature: %s (level=%lu) at PC=0x%08lX\n",
-                   matched->name, (unsigned long)matched->level_id, (unsigned long)pc);
-        } else {
-            HERR("FATAL [IMAGE TRAP]: No signature match for level overlay! PC=0x%08lX\n", (unsigned long)pc);
-            for (int k = 0; k < 48; k++) HERR("[pad ..............................................................................................]\n");
-            n64_trap_bad_pc(pc);
-        }
-    }
+    herc_loader_sync_pending(pc);
 }
 
 void n64_dispatch_cache_clear(void) {
@@ -299,8 +164,8 @@ void n64_run_trampoline(CPUState* cpu, uint32_t entry_pc) {
             watch_prev_pc = pc;
         }
 #endif
-        if (__builtin_expect(s_engine_region_dirty || s_overlay_region_dirty, 0)) {
-            n64_check_dirty_images(pc);
+        if (__builtin_expect(herc_loader_pending_engine() || herc_loader_pending_overlay(), 0)) {
+            herc_loader_sync_pending(pc);
         }
 
         uint32_t slot = (pc >> 2) & (DISPATCH_CACHE_SLOTS - 1u);
