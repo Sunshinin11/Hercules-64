@@ -8,15 +8,25 @@
 typedef struct {
     uint32_t flags;
     uint16_t pressed;
+#ifdef HERC_FMV_AUDIT
+    int frames;
+    float last_time;
+    bool has_audio;
+#endif
 } MovieControls;
 
 static void movie_controls(void *context, int frame, float time, fmv_control_t *control) {
     MovieControls *input = context;
+#ifdef HERC_FMV_AUDIT
+    input->frames = frame;
+    input->last_time = time;
+    if (frame == 1) {
+        input->has_audio = control->audio != NULL;
+        debugf("[FMV] rendered frame 1, sound track=%s\n", input->has_audio ? "present" : "absent");
+    }
+#else
     (void)frame;
     (void)time;
-#ifdef HERC_FMV_AUDIT
-    if (frame == 1)
-        debugf("[FMV] rendered frame 1, sound track=%s\n", control->audio ? "present" : "absent");
 #endif
 #ifdef HERC_FMV_FAST_TEST
     if (frame >= 15) {
@@ -42,11 +52,16 @@ static void movie_controls(void *context, int frame, float time, fmv_control_t *
 }
 
 int herc_play_movie(uint32_t movie_id, uint32_t flags) {
-
-
     char path[24], rom[29];
     snprintf(path, sizeof(path), "/mv%05lu.h264", (unsigned long)movie_id);
-    if (dfs_rom_size(path) <= 0) return -1;
+    int video_bytes = dfs_rom_size(path);
+    if (video_bytes <= 0) {
+#ifdef HERC_FMV_AUDIT
+        debugf("[FMV] missing %s (id=%lu flags=0x%lx)\n", path,
+               (unsigned long)movie_id, (unsigned long)flags);
+#endif
+        return -1;
+    }
     snprintf(rom, sizeof(rom), "rom:%s", path);
 
     static bool codec_registered;
@@ -68,7 +83,10 @@ int herc_play_movie(uint32_t movie_id, uint32_t flags) {
     mixer_init(1);
     display_init(RESOLUTION_320x240, DEPTH_16_BPP, 2, GAMMA_NONE, FILTERS_RESAMPLE_ANTIALIAS_DEDITHER);
 #ifdef HERC_FMV_AUDIT
-    debugf("[FMV] play %s\n", rom);
+    char audio_path[25];
+    snprintf(audio_path, sizeof(audio_path), "/mv%05lu.wav64", (unsigned long)movie_id);
+    debugf("[FMV] play %s id=%lu flags=0x%lx video_bytes=%d audio_bytes=%d\n",
+           rom, (unsigned long)movie_id, (unsigned long)flags, video_bytes, dfs_rom_size(audio_path));
 #endif
     fmv_play(rom, &options);
     display_close();
@@ -76,7 +94,9 @@ int herc_play_movie(uint32_t movie_id, uint32_t flags) {
     audio_close();
     herc_after_movie();
 #ifdef HERC_FMV_AUDIT
-    debugf("[FMV] returned %lu\n", (unsigned long)movie_id);
+    debugf("[FMV] returned id=%lu frames=%d time=%.2fs audio=%d skip_keys=0x%04x\n",
+           (unsigned long)movie_id, input.frames, (double)input.last_time,
+           input.has_audio ? 1 : 0, (unsigned)input.pressed);
 #endif
     return input.pressed;
 }

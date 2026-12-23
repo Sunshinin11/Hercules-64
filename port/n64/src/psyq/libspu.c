@@ -94,10 +94,13 @@ void herc_SpuReadDecodedData(CPUState* cpu) {
 
 
 
-/* The game uses these flags to recycle completed sound effects. */
+/* The game uses these flags to recycle completed sound effects.
+ * Voices 0..15 map to SFX mixer channels; 16..23 report SPU_OFF (0) because
+ * mixer channels 16..30 are reserved for SF64 music and 31 for XA dialogue. */
 void herc_SpuGetAllKeysStatus(CPUState* cpu) {
     uint32_t p = cpu->gpr[4];
-    for (uint32_t i = 0; p && i < 24; i++) n64_mem_write_u8(p + i, herc_sound_voice_playing(i));
+    for (uint32_t i = 0; p && i < 24; i++)
+        n64_mem_write_u8(p + i, i < 16 ? (uint8_t)herc_sound_voice_playing((int)i) : 0);
     cpu->gpr[2] = 0;
 }
 void herc_SpuRGetAllKeysStatus(CPUState* cpu) { herc_SpuGetAllKeysStatus(cpu); }
