@@ -253,6 +253,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("disc", type=Path)
     parser.add_argument("output", type=Path)
+    parser.add_argument("--legacy-adsr", action="store_true",
+                        help="omit SF2 ADSR generators for A/B performance comparison")
     args = parser.parse_args()
     sdk = os.environ.get("N64_INST")
     if not sdk:
@@ -276,7 +278,9 @@ def main():
                 bank, tones, samples = load_bank(data)
                 vab_mvol, program_pans, tone_adsrs, pb_ranges = load_bank_details(data)
                 target = f"{bank:08x}.sf2"
-                (scratch / target).write_bytes(soundfont(tones, samples, vab_mvol, program_pans, tone_adsrs))
+                (scratch / target).write_bytes(soundfont(
+                    tones, samples, vab_mvol, program_pans,
+                    None if args.legacy_adsr else tone_adsrs))
                 subprocess.run([str(converter), "--output", str(out), target], cwd=scratch, check=True)
             for offset, end in zip(offsets, (*offsets[1:], len(data))):
                 sequence = data[offset:end]

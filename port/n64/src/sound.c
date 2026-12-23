@@ -87,15 +87,17 @@ static bool music_paused;
 static bool music_finished;
 static bool music_event_registered;
 static bool music_soft_registered;
+static bool synth_event_registered;
 static SeqEvent seq_pending;
 static uint16_t seq_ppqn = 384;
 static uint32_t seq_tempo = 500000;
 static uint32_t seq_next_tempo = 500000;
 static uint32_t seq_prev_tick;
-static double seq_sample_frac;
+static uint64_t seq_sample_rem;
 static int64_t seq_now_samples;
 static int64_t seq_last_proc_sample;
 static int64_t seq_next_event_sample;
+static int64_t synth_next_sample = INT64_MAX;
 static int64_t seq_paused_delay;
 #ifdef HERC_SOUND_AUDIT
 static int64_t seq_song_samples;
@@ -180,15 +182,77 @@ static const midi_target_ops_t capture_ops = {
     .system_reset = capture_system_reset,
 };
 
-static void synth_advance_to(int64_t target_sample) {
-    if (!music_synth || target_sample <= seq_last_proc_sample) return;
+static int64_t synth_advance_to(int64_t target_sample) {
+    if (!music_synth) return INT64_MAX;
+    if (target_sample <= seq_last_proc_sample) return synth_next_sample;
     midi_target_t *target = sf64_synth_midi_target(music_synth);
+    int64_t next = INT64_MAX;
     if (target && target->ops && target->ops->process) {
-        target->ops->process(target, target_sample);
+        next = target->ops->process(target, target_sample);
     } else {
-        sf64_synth_process(music_synth, (int)(target_sample - seq_last_proc_sample));
+        int delta = sf64_synth_process(music_synth, (int)(target_sample - seq_last_proc_sample));
+        if (delta >= 0) next = target_sample + delta;
     }
     seq_last_proc_sample = target_sample;
+    return next;
+}
+
+static int synth_event_cb(void *ctx) {
+    (void)ctx;
+    if (!music_synth || music_paused) {
+        synth_event_registered = false;
+        synth_next_sample = INT64_MAX;
+        return 0;
+    }
+    int64_t now = synth_next_sample;
+    if (now == INT64_MAX || now < seq_last_proc_sample) now = seq_last_proc_sample;
+    int64_t next = synth_advance_to(now);
+    if (next == INT64_MAX) {
+        synth_event_registered = false;
+        synth_next_sample = INT64_MAX;
+        return 0;
+    }
+    int64_t delay = next - now;
+    if (delay < 1) delay = 1;
+    if (delay > 0x7FFFFFFF) delay = 0x7FFFFFFF;
+    synth_next_sample = now + delay;
+    return (int)delay;
+}
+
+static void synth_schedule_deadline(int64_t now) {
+    if (!music_synth || music_paused) return;
+    if (now < seq_last_proc_sample) now = seq_last_proc_sample;
+    /* Always query fresh deadline even when now == seq_last_proc_sample:
+     * note_on/note_off/cc just dispatched at `now` may shorten the deadline. */
+    midi_target_t *target = sf64_synth_midi_target(music_synth);
+    int64_t next = INT64_MAX;
+    if (target && target->ops && target->ops->process) {
+        next = target->ops->process(target, now);
+    } else {
+        int delta = sf64_synth_process(music_synth, (int)(now - seq_last_proc_sample));
+        if (delta >= 0) next = now + delta;
+    }
+    seq_last_proc_sample = now;
+    if (next == INT64_MAX) {
+        if (synth_event_registered) {
+            mixer_remove_event(synth_event_cb, NULL);
+            synth_event_registered = false;
+        }
+        synth_next_sample = INT64_MAX;
+        return;
+    }
+    int64_t delay = next - now;
+    if (delay < 1) delay = 1;
+    if (delay > 0x7FFFFFFF) delay = 0x7FFFFFFF;
+    int64_t deadline = now + delay;
+    if (synth_event_registered && deadline == synth_next_sample) return;
+    if (synth_event_registered) {
+        mixer_remove_event(synth_event_cb, NULL);
+        synth_event_registered = false;
+    }
+    synth_next_sample = deadline;
+    mixer_add_event((int)delay, synth_event_cb, NULL);
+    synth_event_registered = true;
 }
 
 static void music_apply_volume(void) {
@@ -269,17 +333,18 @@ static bool seq_decode_next_event(SeqEvent *out, uint32_t *out_next_tempo) {
     return false;
 }
 
-static int64_t seq_ticks_to_samples(uint32_t dt_ticks, uint32_t tempo_us) {
+static uint64_t seq_ticks_to_samples(uint32_t dt_ticks, uint32_t tempo_us) {
+    _Static_assert(SOUND_RATE == 32000, "update SOUND_RATE/1000000 ratio");
     if (!dt_ticks || !seq_ppqn) return 0;
-    double samples = ((double)dt_ticks * (double)SOUND_RATE * (double)tempo_us) /
-                     ((double)seq_ppqn * 1000000.0) + seq_sample_frac;
-    int64_t whole = (int64_t)samples;
-    if (whole < 0) whole = 0;
-    seq_sample_frac = samples - (double)whole;
+    /* Exact rational: SOUND_RATE / 1000000 == 32000 / 1000000 == 4 / 125. */
+    uint64_t denom = (uint64_t)seq_ppqn * 125u;
+    uint64_t numer = (uint64_t)dt_ticks * (uint64_t)tempo_us * 4u + seq_sample_rem;
+    uint64_t whole = numer / denom;
+    seq_sample_rem = numer - whole * denom;
     return whole;
 }
 
-static int seq_pump_until_wait(int64_t event_time) {
+static int seq_pump_until_wait(int64_t event_time, bool did_dispatch) {
     int empty_loops = 0;
     bool dispatched_in_loop = false;
     for (;;) {
@@ -289,12 +354,13 @@ static int seq_pump_until_wait(int64_t event_time) {
             if (current_track >= 0 && music_tracks[current_track].loop) {
                 if (!dispatched_in_loop && ++empty_loops > 1) {
                     music_finished = true;
+                    if (did_dispatch) synth_schedule_deadline(event_time);
                     return 0;
                 }
                 dispatched_in_loop = false;
                 mid64player_rewind(music_player);
                 seq_prev_tick = 0;
-                seq_sample_frac = 0.0;
+                seq_sample_rem = 0;
 #ifdef HERC_SOUND_AUDIT
                 seq_song_samples = 0;
 #endif
@@ -304,6 +370,7 @@ static int seq_pump_until_wait(int64_t event_time) {
                 if (target && target->ops && target->ops->reset) {
                     synth_advance_to(event_time);
                     target->ops->reset(target, event_time);
+                    did_dispatch = true;
                 }
                 music_apply_volume();
 #ifdef HERC_SOUND_AUDIT
@@ -315,26 +382,30 @@ static int seq_pump_until_wait(int64_t event_time) {
             if (target && target->ops && target->ops->finish) {
                 synth_advance_to(event_time);
                 target->ops->finish(target, event_time);
+                did_dispatch = true;
             }
             music_finished = true;
+            if (did_dispatch) synth_schedule_deadline(event_time);
 #ifdef HERC_SOUND_AUDIT
             debugf("[MUSIC] ended track=%d pos=%lu ms\n", current_track, (unsigned long)music_tell_ms());
 #endif
             return 0;
         }
         uint32_t dt = next_ev.tick >= seq_prev_tick ? (next_ev.tick - seq_prev_tick) : 0;
-        int64_t delay = seq_ticks_to_samples(dt, seq_tempo);
+        uint64_t delay = seq_ticks_to_samples(dt, seq_tempo);
         seq_prev_tick = next_ev.tick;
         seq_tempo = after_tempo;
         seq_next_tempo = after_tempo;
-        if (delay <= 0) {
+        if (delay == 0) {
             seq_dispatch_event(&next_ev, event_time);
+            did_dispatch = true;
             dispatched_in_loop = true;
             continue;
         }
+        if (did_dispatch) synth_schedule_deadline(event_time);
         seq_pending = next_ev;
-        seq_next_event_sample = event_time + delay;
-        return delay > 0x7FFFFFFF ? 0x7FFFFFFF : (int)delay;
+        seq_next_event_sample = event_time + (int64_t)delay;
+        return delay > 0x7FFFFFFFu ? 0x7FFFFFFF : (int)delay;
     }
 }
 
@@ -345,12 +416,14 @@ static int music_event_cb(void *ctx) {
         return 0;
     }
     int64_t event_time = seq_next_event_sample;
+    bool did_dispatch = false;
     if (seq_pending.kind != SEQ_EV_NONE) {
         SeqEvent ev = seq_pending;
         seq_pending.kind = SEQ_EV_NONE;
         seq_dispatch_event(&ev, event_time);
+        did_dispatch = true;
     }
-    int next_delay = seq_pump_until_wait(event_time);
+    int next_delay = seq_pump_until_wait(event_time, did_dispatch);
     if (next_delay <= 0) music_event_registered = false;
     return next_delay;
 }
@@ -364,7 +437,6 @@ static void music_soft_cb(void *ctx, int round_ns) {
         seq_song_samples += round_ns;
     }
 #endif
-    if (music_synth) synth_advance_to(seq_now_samples);
 }
 
 static void sound_init(void) {
@@ -383,10 +455,15 @@ static void music_unregister_events(void) {
         mixer_remove_event(music_event_cb, NULL);
         music_event_registered = false;
     }
+    if (synth_event_registered) {
+        mixer_remove_event(synth_event_cb, NULL);
+        synth_event_registered = false;
+    }
     if (music_soft_registered) {
         mixer_remove_soft_event(music_soft_cb, NULL);
         music_soft_registered = false;
     }
+    synth_next_sample = INT64_MAX;
 }
 
 static void music_close_player(void) {
@@ -422,6 +499,11 @@ static void music_start_from_zero(int track) {
         mixer_remove_event(music_event_cb, NULL);
         music_event_registered = false;
     }
+    if (synth_event_registered) {
+        mixer_remove_event(synth_event_cb, NULL);
+        synth_event_registered = false;
+    }
+    synth_next_sample = INT64_MAX;
     mid64player_rewind(music_player);
     midi_target_t *target = sf64_synth_midi_target(music_synth);
     if (target && target->ops && target->ops->reset) {
@@ -432,7 +514,7 @@ static void music_start_from_zero(int track) {
     seq_tempo = mid64player_get_tempo(music_player);
     seq_next_tempo = seq_tempo;
     seq_prev_tick = 0;
-    seq_sample_frac = 0.0;
+    seq_sample_rem = 0;
 #ifdef HERC_SOUND_AUDIT
     seq_song_samples = 0;
 #endif
@@ -446,7 +528,7 @@ static void music_start_from_zero(int track) {
         mixer_add_soft_event(music_soft_cb, NULL);
         music_soft_registered = true;
     }
-    int delay = seq_pump_until_wait(seq_now_samples);
+    int delay = seq_pump_until_wait(seq_now_samples, true);
     if (delay > 0) {
         mixer_add_event(delay, music_event_cb, NULL);
         music_event_registered = true;
@@ -492,7 +574,7 @@ void herc_music_stop(int track) {
 }
 
 void herc_music_close(int track) {
-    if (track < 0 || track >= MUSIC_TRACKS) return;
+    if (track < 0 || track >= MUSIC_TRACKS || !music_tracks[track].sequence) return;
 #ifdef HERC_SOUND_AUDIT
     debugf("[MUSIC] close track=%d seq=%08lx\n", track, (unsigned long)music_tracks[track].sequence);
 #endif
@@ -530,13 +612,14 @@ void herc_music_pause(int track) {
     int64_t remaining = seq_next_event_sample - seq_now_samples;
     if (remaining < 1) remaining = 1;
     seq_paused_delay = remaining;
-    if (music_event_registered) {
-        mixer_remove_event(music_event_cb, NULL);
-        music_event_registered = false;
-    }
+    /* Stop all music and synth mixer callbacks while paused (zero idle CPU). */
+    music_unregister_events();
     music_paused = true;
     music_tracks[track].paused = true;
-    music_silence_voices(seq_now_samples);
+    int64_t pause_now = seq_now_samples >= seq_last_proc_sample ? seq_now_samples : seq_last_proc_sample;
+    music_silence_voices(pause_now);
+    synth_advance_to(pause_now);
+    seq_now_samples = pause_now;
 #ifdef HERC_SOUND_AUDIT
     debugf("[MUSIC] pause track=%d pos=%lu ms remaining_samples=%ld\n",
            track, (unsigned long)music_tell_ms(), (long)seq_paused_delay);
@@ -612,6 +695,7 @@ void herc_music_replay(int track) {
         }
         mixer_add_event(delay > 0x7FFFFFFF ? 0x7FFFFFFF : (int)delay, music_event_cb, NULL);
         music_event_registered = true;
+        synth_schedule_deadline(seq_now_samples);
 #ifdef HERC_SOUND_AUDIT
         debugf("[MUSIC] replay(resume) track=%d pos=%lu ms delay_samples=%ld\n",
                track, (unsigned long)music_tell_ms(), (long)delay);
