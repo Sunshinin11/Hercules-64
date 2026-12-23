@@ -93,7 +93,8 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 $(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk tools/engine1-prims.awk include/herc_native_mesh.h
 $(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine1.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/native-points.awk tools/gte-rtps.awk
 
-$(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk tools/title-test-level.awk include/herc_movies.h
+$(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk tools/title-test-level.awk tools/title-prims.awk include/herc_movies.h
+$(BUILD_DIR)/dso/overlays_ov2.o $(BUILD_DIR)/dso/overlays_ov6.o $(BUILD_DIR)/dso/overlays_ov8.o: tools/ov-prims.awk include/herc_native_mesh.h
 $(BUILD_DIR)/dso/overlays_engine3.o: tools/engine3-prims.awk
 $(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/scene-faces.awk tools/scene-quads.awk include/herc_native_mesh.h
 
@@ -118,6 +119,14 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	    mv $(BUILD_DIR)/dso/$*.faces.c $(BUILD_DIR)/dso/$*.r.c && \
 	    awk -v overlay=$* -f tools/scene-quads.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.quads.c && \
 	    mv $(BUILD_DIR)/dso/$*.quads.c $(BUILD_DIR)/dso/$*.r.c; \
+	fi
+	@if [ "$*" = "overlays_title" ]; then \
+	    awk -f tools/title-prims.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.prims.c && \
+	    mv $(BUILD_DIR)/dso/$*.prims.c $(BUILD_DIR)/dso/$*.r.c; \
+	fi
+	@if [ "$*" = "overlays_ov2" ] || [ "$*" = "overlays_ov6" ] || [ "$*" = "overlays_ov8" ]; then \
+	    awk -v overlay=$* -f tools/ov-prims.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.prims.c && \
+	    mv $(BUILD_DIR)/dso/$*.prims.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
 	@if [ "$*" = "overlays_engine3" ]; then \
 	    awk -f tools/engine3-prims.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.prims.c && \
