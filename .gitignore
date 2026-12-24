@@ -1,0 +1,12 @@
+port/versions/*/generated/
+port/versions/*/generated_n64/
+port/versions/*/disc/
+port/n64/filesystem/
+port/n64/build/
+*.z64
+*.bin
+*.iso
+*.cue
+*.dso
+*.sym
+port/n64/build*/
