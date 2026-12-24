@@ -37,6 +37,22 @@ Detailed measurements and notes are tracked in [port/n64/PLANO_ZERO_EMULACAO.md]
    ```
    Optional A/B flags in `port/n64/Makefile`: `NATIVE_GTE=0` (compare against emulated GTE), `DIRECT_CALLS=0` (per-function profiling), `HERC_DEFS="-DHERC_FIXED_VBL"` (deterministic VBlank parity).
 
+## Performance investigation 24/12/2026 (ares-64, headless) / Investigação de desempenho
+
+**EN.** Measured on the AXDOOMER `ares-64` (`ares-test`, `cpuProfile`), level 1 gameplay, `-DHERC_AUTOSTART -DHERC_FPSLOG -DHERC_FIXED_VBL`, window 110-130 s of emulated time. This is an emulator, not real hardware.
+- The game logic ticks at 30 Hz (2 VBlanks) but only ~12 frames/s are *presented* (239 `DrawOTag` calls in 20 s, ~84 ms CPU per presented frame; ~10 FPS in the free-running build). The ~4 FPS reported on the console is not reproduced here; it is probably RDP/TMEM bound (not visible in `ares`), so it needs real-hardware numbers.
+- CPU split per presented frame (inclusive): scene/model face loop (engine1 `800459D4` + children) ~34 %, of which native OT push ~10 %, vertex projection ~6 %; `DrawOTag` / native primitive drawing ~32 % (texture pass 7 %, triangle emit 5 %, clip 4 %); remaining ~30 % is recompiled game logic and dispatch. Instruction-cache fills are large: ~1.7 MB per presented frame (22 % of them in the face loop function).
+- A/B (same scene, fixed VBlank): compiling `libgpu.c` with `-O2` instead of `-Os` was **worse** (212 vs 239 presented frames in 20 s; more I-cache pressure). It stays behind the `GPU_OPT` flag (default `-Os`). Replacing the `{0}` zero-initialisers of the native-prim temporaries by explicit stores changed nothing (memset calls 229304 vs 229310), so it was reverted.
+- Still PS1 layer (not native): `CPUState` + register arrays in memory, per-address dispatch, the 2 MB guest RAM with `n64_mem_*` accessors, LBA translation at the `libcd.c` boundary used by `SCES_008.91_full_00.c`, 4 state packets at the entry of level 1, no reverb bus, XA/FMV only as converted assets. Nothing here is claimed as "fully native".
+- Build notes: needs `gawk` as `awk` (mawk breaks `scene-quads.awk`), `tools/extract_exe_data.py` after extracting `SCES_008.91` from the disc (`tools/ares64_profile/ext.py`), and the local `generated_n64/` (not in the repository). Profiling helpers: `tools/ares64_profile/`.
+
+**PT-BR.** Medido no `ares-64` do AXDOOMER (`ares-test`, `cpuProfile`), gameplay da fase 1, `-DHERC_AUTOSTART -DHERC_FPSLOG -DHERC_FIXED_VBL`, janela de 110 a 130 s emulados. É emulador, não console.
+- A lógica roda a 30 Hz (2 VBlanks), mas só ~12 quadros/s são *apresentados* (239 chamadas de `DrawOTag` em 20 s, ~84 ms de CPU por quadro apresentado; ~10 FPS na build livre). Os ~4 FPS do console não reproduzem aqui; provavelmente é RDP/TMEM (invisível no `ares`), então precisa de números no hardware real.
+- Divisão da CPU por quadro apresentado (inclusivo): laço de faces dos modelos (engine1 `800459D4` e filhas) ~34 %, sendo registro na OT nativa ~10 % e projeção de vértices ~6 %; `DrawOTag`/desenho nativo ~32 % (passe de textura 7 %, emissão de triângulo 5 %, recorte 4 %); o resto (~30 %) é lógica recompilada e despacho. O preenchimento de cache de instruções é grande: ~1,7 MB por quadro apresentado.
+- A/B (mesma cena, VBlank fixo): `libgpu.c` em `-O2` no lugar de `-Os` ficou **pior** (212 contra 239 quadros em 20 s; mais pressão no I-cache). Fica atrás da flag `GPU_OPT` (padrão `-Os`). Trocar os inicializadores `{0}` por escritas explícitas não mudou nada (memset 229304 contra 229310) e foi revertido.
+- Ainda é camada PS1 (não nativo): `CPUState` e registradores em memória, despacho por endereço, RAM guest de 2 MB com acessores `n64_mem_*`, tradução de LBA na fronteira `libcd.c` usada por `SCES_008.91_full_00.c`, 4 pacotes de estado na entrada da fase 1, reverb sem barramento, XA/FMV só como assets convertidos. Nada disso é declarado "100 % nativo".
+- Build: exige `gawk` como `awk` (mawk quebra `scene-quads.awk`), `tools/extract_exe_data.py` após extrair `SCES_008.91` do disco (`tools/ares64_profile/ext.py`) e o `generated_n64/` local (fora do repositório). Auxiliares de perfil em `tools/ares64_profile/`.
+
 ---
 
 # Hercules Recompiled (Upstream)

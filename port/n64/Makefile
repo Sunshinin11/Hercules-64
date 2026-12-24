@@ -161,6 +161,9 @@ $(DSOS): filesystem/%.dso: $(BUILD_DIR)/dso/%.o $(N64_LIBDIR)/dso.ld
 
 # Compila a projecao nativa com os mesmos flags usados na medicao.
 $(BUILD_DIR)/src/native_hot.o: N64_CFLAGS += -O2
+# Caminho de desenho (lista nativa de OT -> RDP): otimizacao propria, medida em A/B (GPU_OPT=-Os reproduz a base).
+GPU_OPT ?= -Os
+$(BUILD_DIR)/psyq/libgpu.o: N64_CFLAGS += $(GPU_OPT)
 $(BUILD_DIR)/src/native_hot.o: include/herc_native_mesh.h
 $(BUILD_DIR)/src/trampoline.o: include/image_signatures.h
 
