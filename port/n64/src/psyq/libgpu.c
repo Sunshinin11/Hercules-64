@@ -160,6 +160,20 @@ static bool s_frame_open = false;   /* ha um quadro em desenho (fill/primitivas 
 static bool s_prims_since_present = false;
 static bool s_rdpq_attached = false;
 static uint32_t s_frame_counter = 0;
+#ifdef HERC_PRIM_HASH
+/* prova de equivalencia: hash corrido de toda primitiva registrada (ordem e campos), impresso a cada 250 quadros */
+static uint64_t s_ph_hash = 1469598103934665603ull;
+static uint32_t s_ph_n;
+static inline void ph_mix(uint32_t v) { s_ph_hash = (s_ph_hash ^ v) * 1099511628211ull; }
+static void herc_ph_prim(uint32_t slot, const HercNativePrim *p) {
+    ph_mix(slot); ph_mix(p->n_verts); ph_mix(p->code); ph_mix(p->tpage); ph_mix(p->clut);
+    for (int i = 0; i < p->n_verts && i < 4; i++) {
+        ph_mix((uint16_t)p->x[i]); ph_mix((uint16_t)p->y[i]); ph_mix(p->u[i]); ph_mix(p->v[i]);
+        if (i == 0 || (p->code & 0x10u)) { ph_mix(p->colors[i][0]); ph_mix(p->colors[i][1]); ph_mix(p->colors[i][2]); }   /* so as cores inicializadas */
+    }
+    s_ph_n++;
+}
+#endif
 
 #ifdef HERC_TEXTURE_TRACE
 static uint32_t s_texture_trace_epoch;
@@ -581,6 +595,9 @@ void psyq_present_frame(void) {
              (unsigned long)s_ot_check_total,
              (unsigned long)s_ot_check_mismatch);
     }
+#endif
+#ifdef HERC_PRIM_HASH
+    if ((s_frame_counter % 250u) == 0u) debugf("[PH frame=%lu n=%lu h=%08lX%08lX]\n", (unsigned long)s_frame_counter, (unsigned long)s_ph_n, (unsigned long)(s_ph_hash >> 32), (unsigned long)s_ph_hash);
 #endif
 #ifdef HERC_SHOT_FRAMES
     {
@@ -1240,6 +1257,20 @@ static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t
     const int passes = ((code & 2) && tformat < 2) ? 2 : 1;
     const int abr = (tpage >> 5) & 3;
     PalEntry *pe = pal_cache_get(clut, tformat);
+#ifdef HERC_TRI_BBOX
+    /* Caixa U/V de cada triangulo: um bloco que ela nao toca (estritamente fora) daria 0 vertices no recorte, entao
+     * pula os quatro poly_clip (mesmo resultado; os limites sao inteiros e os u,v interpolados ficam dentro da caixa). */
+    float bb_u0[2], bb_u1[2], bb_v0[2], bb_v1[2];
+    for (int t = 0; t < ntri; t++) {
+        bb_u0[t] = bb_u1[t] = tris[t][0].u; bb_v0[t] = bb_v1[t] = tris[t][0].v;
+        for (int k = 1; k < 3; k++) {
+            if (tris[t][k].u < bb_u0[t]) bb_u0[t] = tris[t][k].u;
+            if (tris[t][k].u > bb_u1[t]) bb_u1[t] = tris[t][k].u;
+            if (tris[t][k].v < bb_v0[t]) bb_v0[t] = tris[t][k].v;
+            if (tris[t][k].v > bb_v1[t]) bb_v1[t] = tris[t][k].v;
+        }
+    }
+#endif
 
     for (int bv = bv0; bv <= bv1; bv += gh) {
         for (int bu = bu0; bu <= bu1; bu += 64) {
@@ -1253,6 +1284,9 @@ static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t
             if (split_texture) {
                 bool any = false;
                 for (int t = 0; t < ntri; t++) {
+#ifdef HERC_TRI_BBOX
+                    if (bb_u1[t] < tu0 || bb_u0[t] > tu1 || bb_v1[t] < tv0 || bb_v0[t] > tv1) { cn[t] = 0; vertices[t] = clipped[t]; continue; }
+#endif
                     cn[t] = tri_clip_to_tile(tris[t], tu0, tu1, tv0, tv1, clipped[t]);
                     vertices[t] = clipped[t];
                     if (cn[t]) any = true;
@@ -2069,7 +2103,12 @@ typedef struct {
 static NativeOtRange s_ot_ranges[NATIVE_OT_RANGES];
 static int s_ot_range_count = 0, s_ot_range_next = 0;
 
-static inline int16_t *native_ot_direct(uint32_t key, NativeOtRange **range_out) {
+#ifdef HERC_ALWAYS_INLINE
+#define HERC_OT_INLINE __attribute__((always_inline))
+#else
+#define HERC_OT_INLINE
+#endif
+static inline HERC_OT_INLINE int16_t *native_ot_direct(uint32_t key, NativeOtRange **range_out) {
     for (int i = 0; i < s_ot_range_count; i++) {
         NativeOtRange *r = &s_ot_ranges[i];
         if (key - r->base < r->size) {
@@ -2134,7 +2173,7 @@ static inline void native_ot_clear_range(uint32_t ot, int32_t n) {
     }
 }
 
-static inline int16_t native_ot_take(uint32_t ot_slot_addr) {
+static inline HERC_OT_INLINE int16_t native_ot_take(uint32_t ot_slot_addr) {
     uint32_t key = ot_slot_addr & 0x001FFFFCu;
     if (key < s_ot_min_key || key > s_ot_max_key) return -1;
     NativeOtRange *range;
@@ -2159,7 +2198,7 @@ static inline int16_t native_ot_take(uint32_t ot_slot_addr) {
 
 /* List head of the slot this record goes in front of. The key is what the slot holds
  * now (the newest PS1 packet linked there, or the next ordering-table node). */
-static int16_t *native_ot_head_for(uint32_t ot_slot_addr, uint32_t *key_out) {
+static inline HERC_OT_INLINE int16_t *native_ot_head_for(uint32_t ot_slot_addr, uint32_t *key_out) {
     uint32_t key = n64_mem_read_u32(ot_slot_addr) & 0x001FFFFCu;
     *key_out = key;
     NativeOtRange *range = NULL;
@@ -2183,7 +2222,7 @@ static int16_t *native_ot_head_for(uint32_t ot_slot_addr, uint32_t *key_out) {
     return &s_ot_map[h].head;
 }
 
-static inline void native_ot_link(int idx, int16_t *head_slot, uint32_t key) {
+static inline HERC_OT_INLINE void native_ot_link(int idx, int16_t *head_slot, uint32_t key) {
     s_ot_next[idx] = *head_slot;
     *head_slot = (int16_t)idx;
     if (idx == 0) {
@@ -2454,6 +2493,9 @@ static bool native_ot_push_impl(uint32_t ot_slot_addr, const HercNativePrim *p) 
 #else
 bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 #endif
+#ifdef HERC_PRIM_HASH
+    herc_ph_prim(ot_slot_addr, p);
+#endif
     if (__builtin_expect(s_ot_count >= NATIVE_OT_POOL_SIZE, 0)) {
         static bool s_overflow_logged = false;
         if (!s_overflow_logged) {
@@ -2490,6 +2532,14 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 
     int idx = s_ot_count++;
     NativeOtEntry *e = &s_ot_pool[idx];
+#ifdef HERC_ENTRY_CDX
+    /* O registro e escrito inteiro em seguida: as linhas de 16 bytes totalmente dentro dele sao alocadas sujas sem
+     * buscar da RAM (cache op Create Dirty Exclusive). Linhas parciais nas pontas ficam de fora. */
+    {
+        uintptr_t la = ((uintptr_t)e + 15u) & ~(uintptr_t)15u, lz = ((uintptr_t)e + sizeof(*e)) & ~(uintptr_t)15u;
+        for (; la < lz; la += 16u) __asm__ volatile("cache 0x0d, 0(%0)" :: "r"(la) : "memory");
+    }
+#endif
 #ifdef HERC_NATIVE_OT_CHECK
     e->prim = *p;
 #endif

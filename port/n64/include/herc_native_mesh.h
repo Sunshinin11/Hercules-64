@@ -76,6 +76,8 @@ typedef struct {
 } HercNativePrim;
 
 bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p);
+/* engine1 800459D4: lacos de faces FT4/GT4 em C nativo (src/herc_faceloop.c, tools/engine1-faceloop.awk) */
+void herc_face_loops(uint32_t obj, uint32_t vertex_end, uint32_t count, uint32_t mode);
 bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr);
 bool herc_native_sprt_push(uint32_t packet, uint32_t slot, uint32_t color,
                            uint32_t xy, uint32_t uv_clut, uint32_t size);

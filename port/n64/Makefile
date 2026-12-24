@@ -105,7 +105,7 @@ $(BUILD_DIR)/gen/%.o: $(GEN_DIR)/%.c
 
 # Objetos dos DSOs: compilados com -G 0 -DN64_DSO e cpu restrict.
 # Aplica ferramentas awk e sed de projecao nativa (engine1), chamadas diretas e registradores locais (todos).
-$(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk tools/engine1-prims.awk include/herc_native_mesh.h
+$(BUILD_DIR)/dso/overlays_engine1.o: tools/engine1-native.awk tools/engine1-prims.awk tools/engine1-faceloop.awk include/herc_native_mesh.h
 $(BUILD_DIR)/dso/overlays_title.o $(BUILD_DIR)/dso/overlays_engine1.o $(BUILD_DIR)/dso/overlays_engine3.o: tools/native-points.awk tools/gte-rtps.awk
 
 $(BUILD_DIR)/dso/overlays_title.o: tools/title-movies.awk tools/title-test-level.awk tools/title-prims.awk include/herc_movies.h
@@ -121,7 +121,9 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	    awk -f tools/engine1-native.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.native.c && \
 	    mv $(BUILD_DIR)/dso/$*.native.c $(BUILD_DIR)/dso/$*.r.c && \
 	    awk -v audit=$(if $(findstring HERC_EMIT_AUDIT,$(HERC_DEFS)),1,0) -f tools/engine1-prims.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.prims.c && \
-	    mv $(BUILD_DIR)/dso/$*.prims.c $(BUILD_DIR)/dso/$*.r.c; \
+	    mv $(BUILD_DIR)/dso/$*.prims.c $(BUILD_DIR)/dso/$*.r.c && \
+	    awk -f tools/engine1-faceloop.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.fl.c && \
+	    mv $(BUILD_DIR)/dso/$*.fl.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
 	@if [ "$*" = "overlays_title" ]; then \
 	    awk -f tools/title-movies.awk $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.movies.c && \
@@ -176,6 +178,8 @@ $(DSOS): filesystem/%.dso: $(BUILD_DIR)/dso/%.o $(N64_LIBDIR)/dso.ld $(HERC_HOT_
 
 # Compila a projecao nativa com os mesmos flags usados na medicao.
 $(BUILD_DIR)/src/native_hot.o: N64_CFLAGS += -O2
+$(BUILD_DIR)/src/herc_faceloop.o: N64_CFLAGS += -O2
+$(BUILD_DIR)/src/herc_faceloop.o: include/herc_native_mesh.h
 # Caminho de desenho (lista nativa de OT -> RDP): otimizacao propria, medida em A/B (GPU_OPT=-Os reproduz a base).
 GPU_OPT ?= -Os
 # Otimizacao dos DSOs recompilados (codigo do jogo): vazio = -Os da base.
