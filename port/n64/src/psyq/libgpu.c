@@ -94,6 +94,37 @@ static inline void herc_emit_tex_tri_w(const uint32_t *xy, const uint32_t *st, c
     rspq_cur_pointer = q + 1;
     if (__builtin_expect(rspq_cur_pointer > rspq_cur_sentinel, 0)) rspq_next_buffer();
 }
+/* Quadrilatero FT4/GT4 = triangulos (v0,v1,v2) e (v1,v3,v2). Os tres slots de vertice do RSP (RDPQ_TRI_DATA0..2) so sao
+ * lidos pelo comando TRIANGLE (nunca alterados), e o segundo triangulo tem o vertice v2 no slot 2 como o primeiro: so
+ * v1 (slot 0) e v3 (slot 1) precisam ser reenviados. 37 palavras em vez de 44, uma checagem de espaco, um autosync. */
+static inline void herc_emit_tex_quad_w(const uint32_t *xy, const uint32_t *st, const uint32_t *rgba) {
+#ifdef HERC_NO_EMIT
+    return;
+#endif
+    __rdpq_autosync_use(AUTOSYNC_PIPE | AUTOSYNC_TILE(0) | AUTOSYNC_TMEM(0));
+    if (__builtin_expect(rspq_block != NULL, 0)) __rdpq_block_reserve(40);
+    if (__builtin_expect(rspq_cur_pointer > rspq_cur_sentinel - 37, 0)) rspq_next_buffer();
+    volatile uint32_t *q = rspq_cur_pointer;
+    const uint32_t hd = RDPQ_OVL_ID + ((uint32_t)RDPQ_CMD_TRIANGLE_DATA << 24);
+    const uint32_t trig = (RDPQ_OVL_ID + ((uint32_t)RDPQ_CMD_TRIANGLE << 24)) | (0xC000u | ((uint32_t)(RDPQ_CMD_TRI | 6) << 8));
+    static const uint8_t first[3] = { 0, 1, 2 };
+    for (int k = 0; k < 3; k++) {
+        const int i = first[k];
+        q[1] = xy[i]; q[2] = 0; q[3] = rgba[i]; q[4] = st[i]; q[5] = 0x10000; q[6] = 0x10000;
+        q[0] = hd | (uint32_t)(32 * k);
+        q += 7;
+    }
+    q[0] = trig; q++;
+    for (int k = 0; k < 2; k++) {
+        const int i = k == 0 ? 1 : 3;      /* slot 0 <- v1, slot 1 <- v3; slot 2 continua com v2 */
+        q[1] = xy[i]; q[2] = 0; q[3] = rgba[i]; q[4] = st[i]; q[5] = 0x10000; q[6] = 0x10000;
+        q[0] = hd | (uint32_t)(32 * k);
+        q += 7;
+    }
+    q[0] = trig;
+    rspq_cur_pointer = q + 1;
+    if (__builtin_expect(rspq_cur_pointer > rspq_cur_sentinel, 0)) rspq_next_buffer();
+}
 /* Carga direta do bloco (2 KB) na TMEM com LOAD_BLOCK, como o rdpq_tex_upload faz, sem o preparo generico dele:
  * os blocos tem tamanho e formato fixos, entao as tiles so precisam ser reconfiguradas quando o formato muda. */
 static int s_tcfg_fmt = -1;
@@ -765,7 +796,7 @@ static inline void tex_cache_sync_for(uint64_t entry_use_seq) {
 
 /* Paleta (CLUT) decodificada: 16 cores (CI4) ou 256 (CI8), em 3 variantes. Acerto por mapa direto (sem varredura);
  * substituicao LRU em cada reserva. Devolve NULL para formato sem paleta. */
-static PalEntry* pal_cache_get(uint16_t clut, int format) {
+static __attribute__((noinline)) PalEntry* pal_cache_get_slow(uint16_t clut, int format) {
     if (format > 1) return NULL;
     if (__builtin_expect(!s_pal_ptrs_ready, 0)) {
         for (int i = 0; i < PAL4_N; i++) {
@@ -855,7 +886,7 @@ static PalEntry* pal_cache_get(uint16_t clut, int format) {
 /* Bloco de textura decodificado da grade fixa (64 texels de largura; altura 64 CI4, 32 CI8, 16 em 15 bpp: sempre
  * 2 KB). (bu, bv) e a origem do bloco na pagina e deve ser multipla do tamanho do bloco. O acerto e por mapa
  * direto (sem varredura); a substituicao e LRU. Quem desenha divide o poligono/sprite pelos limites dos blocos. */
-static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, uint8_t bv) {
+static __attribute__((noinline)) TexCacheEntry* tex_cache_get_slow(uint16_t tpage, uint8_t format, uint8_t bu, uint8_t bv) {
     const uint8_t pkey = (uint8_t)(tpage & 0x1F);
     const int gh = (format == 0) ? 64 : (format == 1) ? 32 : 16;
     /* gh e potencia de 2 (64, 32, 16): bv / gh vira deslocamento (divu do VR4300 custa ~37 ciclos) */
@@ -959,13 +990,54 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
     return e;
 }
 
+/* Idem para a cache de paletas: acerto em linha; falta, formato sem paleta e primeira chamada vao para a versao completa. */
+static inline __attribute__((always_inline)) PalEntry* pal_cache_get(uint16_t clut, int format) {
+    if (format > 1) return NULL;
+    if (__builtin_expect(s_pal_ptrs_ready, 1)) {
+        const int x = (clut & 0x3F) * 16;
+        const int y = (clut >> 6) & 0x1FF;
+        const int map_idx = (((clut * 2 + format) * 2654435761u) >> 22) & 1023;
+        const int slot = s_pal_map[map_idx];
+        if (slot >= 0) {
+            PalEntry *p = &s_pal_cache[slot];
+            if (__builtin_expect(p->valid && p->format == format && p->x == x && p->y == y, 1)) {
+                p->use_seq = ++s_tex_use_seq;
+#ifdef HERC_PROF
+                pf_phit++;
+#endif
+                return p;
+            }
+        }
+    }
+    return pal_cache_get_slow(clut, format);
+}
+
+/* Caminho de acerto da cache de blocos em linha no chamador (sem o prologo de 280 bytes de pilha da funcao inteira);
+ * a falta cai em tex_cache_get_slow, que refaz a busca e preenche. Mesmo resultado e mesmos efeitos (use_seq). */
+static inline __attribute__((always_inline)) TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, uint8_t bv) {
+    const uint8_t pkey = (uint8_t)(tpage & 0x1F);
+    const int map_idx = ((pkey * 3 + format) * 64) + ((bv >> (format == 0 ? 6 : format == 1 ? 5 : 4)) * 4 + (bu >> 6));
+    const int slot = s_blk_map[map_idx];
+    if (__builtin_expect(slot >= 0, 1)) {
+        TexCacheEntry *e = &s_tex_cache[slot];
+        if (__builtin_expect(e->valid && e->pkey == pkey && e->format == format && e->u == bu && e->v == bv, 1)) {
+            e->use_seq = ++s_tex_use_seq;
+#ifdef HERC_PROF
+            pf_hit++;
+#endif
+            return e;
+        }
+    }
+    return tex_cache_get_slow(tpage, format, bu, bv);
+}
+
 /* =========================================================================
  * Native Primitive Drawing
  * ========================================================================= */
 /* Uma passada de desenho texturizado: modo, paleta, combinador, mistura (abr < 0 = opaco) e upload da textura.
  * PS1: abr 0 = B/2+F/2, 1 = B+F, 2 = B-F (aproximado por escurecimento), 3 = B+F/4.
  * Modo, paleta e textura iguais aos da passada anterior nao sao reenviados (ver s_ps / ps_invalidate). */
-static void herc_tex_pass(TexCacheEntry *e, int tformat, PalEntry *palette, uint16_t *tlut, int abr,
+static __attribute__((noinline)) void herc_tex_pass_slow(TexCacheEntry *e, int tformat, PalEntry *palette, uint16_t *tlut, int abr,
                           uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code, bool shaded) {
     const uint32_t tlut_gen = palette ? palette->gen : 0;
 #ifdef HERC_PROF
@@ -1086,6 +1158,32 @@ static void herc_tex_pass(TexCacheEntry *e, int tformat, PalEntry *palette, uint
         s_ps.tex_ok = true; s_ps.tex = e; s_ps.tex_gen = e->gen;
     }
 }
+#ifndef HERC_SUB_IA16
+/* Passada em linha: se modo, paleta e textura ja sao os do RDP (caso comum) nao ha nada a enviar e nao se paga o prologo
+ * da funcao completa; qualquer diferenca cai em herc_tex_pass_slow (a funcao original, sem mudanca). */
+static inline __attribute__((always_inline)) void herc_tex_pass(TexCacheEntry *e, int tformat, PalEntry *palette, uint16_t *tlut, int abr,
+                                  uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code, bool shaded) {
+    const int kind = shaded ? 0 : (((code & 1) != 0 || (r0 >= 128 && g0 >= 128 && b0 >= 128)) ? 1 : 2);
+    uint8_t pr = 0, pg = 0, pb = 0;
+    if (kind == 2) {
+        pr = (r0 * 2 > 255) ? 255 : (r0 * 2);
+        pg = (g0 * 2 > 255) ? 255 : (g0 * 2);
+        pb = (b0 * 2 > 255) ? 255 : (b0 * 2);
+    }
+    if (__builtin_expect(s_ps.mode_ok && s_ps.tformat == tformat && s_ps.abr == abr && s_ps.kind == kind &&
+                         (kind != 2 || (s_ps.pr == pr && s_ps.pg == pg && s_ps.pb == pb)) &&
+                         (tformat >= 2 || (s_ps.tlut_ok && s_ps.tlut == tlut && s_ps.tlut_gen == (palette ? palette->gen : 0u))) &&
+                         s_ps.tex_ok && s_ps.tex == e && s_ps.tex_gen == e->gen, 1)) {
+#ifdef HERC_PROF
+        pf_pass++;
+#endif
+        return;
+    }
+    herc_tex_pass_slow(e, tformat, palette, tlut, abr, r0, g0, b0, code, shaded);
+}
+#else
+#define herc_tex_pass herc_tex_pass_slow
+#endif
 static void draw_sprt_impl(int16_t x0, int16_t y0, int16_t w, int16_t h,
                       uint8_t u0, uint8_t v0, uint16_t tpage, uint16_t clut,
                       uint8_t r0, uint8_t g0, uint8_t b0, uint8_t code) {
@@ -2570,7 +2668,7 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 
     int idx = s_ot_count++;
     NativeOtEntry *e = &s_ot_pool[idx];
-#ifdef HERC_ENTRY_CDX
+#ifndef HERC_NO_ENTRY_CDX   /* medido: 316 -> 319 quadros (o registro de 64 B alinhado ocupa 4 linhas inteiras) */
     /* O registro e escrito inteiro em seguida: as linhas de 16 bytes totalmente dentro dele sao alocadas sujas sem
      * buscar da RAM (cache op Create Dirty Exclusive). Linhas parciais nas pontas ficam de fora. */
     {
@@ -2745,8 +2843,8 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
                       e->col[0], e->col[1], e->col[2],
                       e->code, shaded);
         const uint32_t *rgba = shaded ? e->rgba : k_white_rgba;
-        herc_emit_tex_tri_w(xy, e->st, rgba, 0, 1, 2);
-        if (is_quad) herc_emit_tex_tri_w(xy, e->st, rgba, 1, 3, 2);
+        if (is_quad) herc_emit_tex_quad_w(xy, e->st, rgba);
+        else herc_emit_tex_tri_w(xy, e->st, rgba, 0, 1, 2);
     }
 #ifdef HERC_PROF
     pf_poly_t += (uint64_t)timer_ticks() - pf_t0;
