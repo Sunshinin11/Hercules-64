@@ -866,11 +866,13 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
 #ifdef HERC_TEXTURE_TRACE
         s_runtime_block_converts++;
 #endif
+        const bool shadowed = herc_atlas_rect_shadowed(w0, page_y + bv, words, gh);
         uint16_t source[64];
         uint16_t *out = (uint16_t *)e->data;
         if (format == 0) {
             for (int row = 0; row < gh; ++row, out += words) {
-                herc_atlas_read_words(w0, page_y + bv + row, words, source);
+                if (shadowed) herc_atlas_read_words(w0, page_y + bv + row, words, source);
+                else herc_texture_read_span(w0, page_y + bv + row, words, source);
                 for (int col = 0; col < words; ++col) {
                     uint16_t word = source[col];
                     out[col] = ((word & 15) << 12) | ((word & 0xf0) << 4) |
@@ -879,7 +881,8 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
             }
         } else if (format == 1) {
             for (int row = 0; row < gh; ++row, out += words) {
-                herc_atlas_read_words(w0, page_y + bv + row, words, source);
+                if (shadowed) herc_atlas_read_words(w0, page_y + bv + row, words, source);
+                else herc_texture_read_span(w0, page_y + bv + row, words, source);
                 for (int col = 0; col < words; ++col) {
                     uint16_t word = source[col];
                     out[col] = (word << 8) | (word >> 8);
@@ -887,7 +890,8 @@ static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, 
             }
         } else {
             for (int row = 0; row < gh; ++row, out += words) {
-                herc_atlas_read_words(w0, page_y + bv + row, words, source);
+                if (shadowed) herc_atlas_read_words(w0, page_y + bv + row, words, source);
+                else herc_texture_read_span(w0, page_y + bv + row, words, source);
                 for (int col = 0; col < words; ++col)
                     out[col] = ps1_to_rdp_color(source[col]);
             }
@@ -1969,8 +1973,8 @@ void herc_ClearImage2(CPUState* cpu) {
 /* =========================================================================
  * Native Ordering Table (F5a)
  * ========================================================================= */
-#define NATIVE_OT_POOL_SIZE 2048
-#define NATIVE_OT_HASH_SIZE 4096
+#define NATIVE_OT_POOL_SIZE 4096
+#define NATIVE_OT_HASH_SIZE 8192
 #define NATIVE_OT_HASH_MASK (NATIVE_OT_HASH_SIZE - 1u)
 
 typedef struct {
@@ -2014,7 +2018,7 @@ typedef struct {
 } NativeDrawCtx;
 
 static NativeOtEntry s_ot_pool[NATIVE_OT_POOL_SIZE];
-#define NATIVE_OT_FULL_SIZE 512
+#define NATIVE_OT_FULL_SIZE 1024
 static HercNativePrim s_ot_full[NATIVE_OT_FULL_SIZE];
 static int s_ot_full_count = 0;
 static const uint32_t k_white_rgba[4] = { 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu };
@@ -2298,7 +2302,6 @@ bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
         bool is_tex = (code & 0x04u) != 0;
         bool is_gouraud = (code & 0x10u) != 0;
         HercNativePrim prim;
-        memset(&prim, 0, sizeof(prim));
         prim.code = code;
         prim.n_verts = is_quad ? 4 : 3;
         prim.colors[0][0] = n64_mem_read_u8(p_addr + 4);
@@ -2307,6 +2310,7 @@ bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
         if (!is_tex) {
             uint32_t need = is_gouraud ? (is_quad ? 8u : 6u) : (is_quad ? 5u : 4u);
             if (len < need) return false;
+            prim.tpage = 0; prim.clut = 0;
             if (is_gouraud) {
                 for (int i = 0; i < prim.n_verts; i++) {
                     uint32_t xy = p_addr + 8 + (uint32_t)i * 8u;
@@ -2389,8 +2393,9 @@ bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
             return false;
         }
         HercNativePrim prim;
-        memset(&prim, 0, sizeof(prim));
         prim.code = code;
+        prim.n_verts = 0;
+        prim.tpage = 0;
         prim.colors[0][0] = n64_mem_read_u8(p_addr + 4);
         prim.colors[0][1] = n64_mem_read_u8(p_addr + 5);
         prim.colors[0][2] = n64_mem_read_u8(p_addr + 6);

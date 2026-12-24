@@ -133,6 +133,49 @@ BEGIN {
 /^void ov_[0-9A-F_]+_func_8003D35C\([^;]*$/ { strip = 1 }
 /^void ov_[0-9A-F_]+_func_8004913C\([^;]*$/ { mode_4913C = 1 }
 /^void ov_[0-9A-F_]+_func_8003CDE4\([^;]*$/ { move_3CDE4 = 1 }
+/^void ov_[0-9A-F_]+_func_8003F4D8\([^;]*$/ { ft4_3F4D8 = 1 }
+/^void ov_[0-9A-F_]+_func_80049D78\([^;]*$/ { ft4_49D78 = 1 }
+!audit && ft4_3F4D8 && /\/\* 0x8003F888: / {
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    cpu->gpr[16] = cpu->gpr[16] + 1;"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[14], _slot = cpu->gpr[19];"
+    print "        if (!herc_native_add_prim(_slot, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_slot);"
+    print "            n64_mem_write_u32(_p, (_h & 0x00FFFFFFu) | 0x09000000u);"
+    print "            n64_mem_write_u32(_slot, _p & 0x00FFFFFFu);"
+    print "        }"
+    print "    }"
+    print "    goto block_8003F8A8_after_ft4;"
+    print "#endif"
+    mode_hooks++
+}
+!audit && ft4_3F4D8 && /\/\* 0x8003F8A8: / {
+    print "block_8003F8A8_after_ft4:"
+    mode_hooks++
+}
+!audit && ft4_49D78 && /\/\* 0x80049F28: / {
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[17], _slot = cpu->gpr[8] + 4980;"
+    print "        if (!herc_native_add_prim(_slot, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_slot), _t = n64_mem_read_u32(_p);"
+    print "            n64_mem_write_u32(_p, (_t & 0xFF000000u) | (_h & 0x00FFFFFFu));"
+    print "            n64_mem_write_u32(_slot, (_h & 0xFF000000u) | (_p & 0x00FFFFFFu));"
+    print "        }"
+    print "        cpu->gpr[4] = 0x0160; cpu->gpr[5] = 0x0026; cpu->gpr[17] = _p + 40;"
+    print "        cpu->gpr[31] = 0x80049F64u;"
+    print "    }"
+    print "    goto block_80049F64_after_ft4;"
+    print "#endif"
+    mode_hooks++
+}
+!audit && ft4_49D78 && /\/\* 0x80049F60: / {
+    print
+    print "block_80049F64_after_ft4:"
+    mode_hooks++
+    next
+}
 !audit && strip && /^block_8003D62C:/ {
     print
     print "#ifndef HERC_LEGACY_PACKETS"
@@ -311,7 +354,7 @@ prims && match($0, /\/\* 0x800[34][0-9A-F]+: 0x/) {
         next
     }
 }
-/^\}/ { prims = 0; model = 0; tracks_resume = 0; screen_sprite = 0; strip = 0; mode_4913C = 0; move_3CDE4 = 0 }
+/^\}/ { prims = 0; model = 0; tracks_resume = 0; screen_sprite = 0; strip = 0; mode_4913C = 0; move_3CDE4 = 0; ft4_3F4D8 = 0; ft4_49D78 = 0 }
 { print }
 END {
     for (pc in patch) {
@@ -328,7 +371,7 @@ END {
         print "engine1-prims: unexpected screen sprite instructions" > "/dev/stderr"
         bad = 1
     }
-    if (!audit && mode_hooks != 6) {
+    if (!audit && mode_hooks != 10) {
         print "engine1-prims: unexpected mode_hooks " mode_hooks > "/dev/stderr"
         bad = 1
     }

@@ -417,16 +417,19 @@ def verify_hta3(data: bytes) -> dict:
     }
 
 
-def collect_direct_uploads(events, requests, directory):
+def collect_direct_uploads(events, requests, directory, weights=None):
     used_tiles = set()
+    tile_hits_map: dict[tuple[int, int, int], int] = {}
     for request in requests:
         if request["kind"] == "tile":
             page, fmt, u, v = request["key"]
             x = (page & 15) * 64 + (u >> (2 - fmt))
             y = (page >> 4) * 256 + v
             used_tiles.add((fmt, x, y))
+            tile_hits_map[(fmt, x, y)] = tile_hits_map.get((fmt, x, y), 0) + 1
 
     entries = {}
+    entry_weights = weights if weights is not None else {}
     for event in events:
         operation = event["operation"]
         if operation not in {"load", "tpage"}:
@@ -445,16 +448,17 @@ def collect_direct_uploads(events, requests, directory):
             rows = range((y + bh - 1) // bh * bh, y + height - bh + 1, bh)
             if not columns or not rows:
                 continue
-            hits = sum((fmt, column, row) in used_tiles for row in rows for column in columns)
+            hits = sum(tile_hits_map.get((fmt, column, row), 0) for row in rows for column in columns)
             if operation == "load" and not hits:
                 continue
             if best is None or hits > best[0]:
                 best = hits, fmt, rows, columns
         if best is None:
             continue
-        _, fmt, rows, columns = best
+        hits, fmt, rows, columns = best
         raw = (directory / event["payload"]).read_bytes()
         key = (x, y, width, height, fmt, raw)
+        entry_weights[key] = entry_weights.get(key, 0) + max(1, hits)
         if key in entries:
             continue
         source = Capture()
@@ -486,9 +490,108 @@ def collect_direct_uploads(events, requests, directory):
         cooked = image.palette(clut, fmt)
         if f"{zlib.crc32(cooked):08x}" != request["crc32"]:
             raise ValueError(f"palette CRC differs at frame {request['frame']}")
-        entries[x, y, width, 1, fmt + 3, raw] = cooked
+        key = (x, y, width, 1, fmt + 3, raw)
+        entries[key] = cooked
+        entry_weights[key] = entry_weights.get(key, 0) + 1
 
     return entries
+
+
+def merge_captures(pairs, compress: bool = True, budget_bytes: int | None = None):
+    """Merge multiple (manifest_path, payload_dir) captures into one HTA3 atlas.
+
+    Deduplicates uploads, 2 KiB tiles, and palettes globally. When budget_bytes is
+    given, packs assets in descending request-hit priority (palettes first for ties)
+    until the encoded HTA3 size would exceed budget_bytes.
+    """
+    all_entries = {}
+    all_weights: dict = {}
+    for man_path, pay_dir in pairs:
+        manifest = json.loads(Path(man_path).read_text(encoding="utf-8"))
+        if manifest["version"] != 1:
+            raise ValueError(f"unsupported manifest version in {man_path}")
+        sub = collect_direct_uploads(
+            manifest["events"], manifest.get("requests", []), Path(pay_dir), all_weights
+        )
+        all_entries.update(sub)
+
+    if not all_entries:
+        raise ValueError("no aligned uploads found across captures")
+
+    # Sort descending by (weight, is_palette, -cooked_size) so hot assets & tiny palettes fit first.
+    ranked = sorted(
+        all_entries.items(),
+        key=lambda kv: (all_weights.get(kv[0], 0), 1 if kv[0][4] >= 3 else 0, -len(kv[1])),
+        reverse=True,
+    )
+    total_weight = sum(all_weights.get(k, 1) for k, _ in ranked)
+
+    if budget_bytes is None:
+        data, stats = encode_hta3(dict(ranked), compress=compress)
+        stats["dropped_assets"] = 0
+        stats["coverage_pct"] = 100.0
+        return data, stats
+
+    # Pre-compress unique tiles & palettes once for fast greedy budget packing.
+    tile_pool_enc: dict[bytes, int] = {}
+    pal_pool_enc: dict[bytes, int] = {}
+
+    def item_delta_bytes(key, cooked):
+        fmt = key[4]
+        if fmt >= 3:
+            cbytes = bytes(cooked)
+            cost = 24  # asset record
+            if cbytes not in pal_pool_enc:
+                enc = lz4_compress_block(cbytes) if compress else cbytes
+                cost += 8 + len(enc)
+            return cost, [], [cbytes]
+        ntiles = len(cooked) // 2048
+        cost = 24 + ntiles * 2
+        new_tiles = []
+        seen_local = set()
+        for off in range(0, len(cooked), 2048):
+            tb = bytes(cooked[off:off + 2048])
+            if tb not in tile_pool_enc and tb not in seen_local:
+                seen_local.add(tb)
+                enc = lz4_compress_block(tb) if compress else tb
+                cost += 8 + len(enc)
+                new_tiles.append((tb, len(enc)))
+        return cost, new_tiles, []
+
+    chosen = {}
+    est_bytes = 20 + 4  # header + worst-case alignment pad
+    chosen_weight = 0
+    dropped = 0
+    for key, cooked in ranked:
+        delta, new_tiles, new_pals = item_delta_bytes(key, cooked)
+        if est_bytes + delta <= budget_bytes:
+            chosen[key] = cooked
+            est_bytes += delta
+            chosen_weight += all_weights.get(key, 1)
+            for tb, elen in new_tiles:
+                tile_pool_enc[tb] = elen
+            for pb in new_pals:
+                enc = lz4_compress_block(pb) if compress else pb
+                pal_pool_enc[pb] = len(enc)
+        else:
+            dropped += 1
+
+    if not chosen:
+        raise ValueError(f"budget_bytes={budget_bytes} too small even for a single asset")
+
+    data, stats = encode_hta3(chosen, compress=compress)
+    # Trim if alignment pushed a few bytes over budget (should not happen due to +4 pad)
+    while len(data) > budget_bytes and len(chosen) > 1:
+        last_key = list(chosen.keys())[-1]
+        chosen_weight -= all_weights.get(last_key, 1)
+        del chosen[last_key]
+        dropped += 1
+        data, stats = encode_hta3(chosen, compress=compress)
+
+    stats["dropped_assets"] = dropped
+    stats["budget_bytes"] = budget_bytes
+    stats["coverage_pct"] = round(100.0 * chosen_weight / total_weight, 2) if total_weight else 100.0
+    return data, stats
 
 
 def pack_direct_uploads(events, requests, directory, hta3: bool = True, compress: bool = True):
@@ -515,9 +618,14 @@ def main():
     parser.add_argument("output", type=Path, nargs="?")
     parser.add_argument("--after", type=int, help="zero-based event index")
     parser.add_argument("--no-compress", action="store_true", help="store HTA3 pools uncompressed")
+    parser.add_argument("--budget-bytes", type=int, default=None,
+                        help="pack highest-priority assets fitting within this HTA3 byte budget")
     choice = parser.add_mutually_exclusive_group(required=True)
     choice.add_argument("--direct", action="store_true", help="build the compact HTA3 runtime atlas")
+    choice.add_argument("--merge", nargs="+", metavar="MANIFEST:PAYDIR",
+                        help="merge multiple captures into one budget-aware HTA3 atlas (requires --out)")
     choice.add_argument("--direct-hta2", action="store_true", help="build legacy HTA2 runtime atlas")
+    parser.add_argument("--out", type=Path, help="output path for --merge")
     choice.add_argument("--convert-hta2", nargs=2, metavar=("OLD_HTA2", "NEW_HTA3"), type=Path,
                         help="losslessly upgrade an HTA2 atlas binary to HTA3")
     choice.add_argument("--verify-hta3", type=Path, metavar="ATLAS",
@@ -532,6 +640,20 @@ def main():
         if args.verify_hta3 is not None:
             info = verify_hta3(args.verify_hta3.read_bytes())
             print(json.dumps(info, sort_keys=True))
+            return
+        if args.merge is not None:
+            if args.out is None:
+                raise ValueError("--merge requires --out OUTPUT")
+            pairs = []
+            for spec in args.merge:
+                sep = spec.find(":", 2) if len(spec) > 2 and spec[1] == ":" else spec.find(":")
+                if sep < 0:
+                    raise ValueError(f"expected MANIFEST:PAYDIR, got {spec!r}")
+                pairs.append((spec[:sep], spec[sep + 1:]))
+            data, stats = merge_captures(pairs, compress=not args.no_compress, budget_bytes=args.budget_bytes)
+            verify_hta3(data)
+            args.out.write_bytes(data)
+            print(json.dumps(stats, sort_keys=True))
             return
         if args.convert_hta2 is not None:
             old_path, new_path = args.convert_hta2

@@ -12,7 +12,10 @@ enum {
     MAX_LEGACY_ASSETS = 64,
     ACTIVE_ASSETS = 16,
     ACTIVE_PALS = 64,
-    TILE_BYTES = 2048
+    TILE_BYTES = 2048,
+    TILE_RING_SLOTS = 4,
+    ASSET_HASH_SIZE = 256,
+    ASSET_HASH_MASK = ASSET_HASH_SIZE - 1u
 };
 
 typedef struct {
@@ -29,6 +32,8 @@ typedef struct {
 } PoolEntry;
 
 static AtlasAsset *assets;
+static int16_t *asset_next;
+static int16_t asset_buckets[ASSET_HASH_SIZE];
 static PoolEntry *tile_pool;
 static PoolEntry *pal_pool;
 static unsigned unique_tile_count;
@@ -36,22 +41,35 @@ static unsigned unique_pal_count;
 static uint32_t atlas_flags;
 static bool is_hta3;
 
+/* Fast lookup filters: avoid scanning or hashing on misses (critical for F2 throughput). */
+static uint32_t s_crc_table[256];
+static uint32_t s_atlas_tile_y[16];
+static uint32_t s_atlas_pal_y[16];
+static uint8_t s_atlas_fmt_mask;
+
 static struct {
     const AtlasAsset *asset;
     bool materialized;
 } active[ACTIVE_ASSETS];
+static uint32_t s_active_slot_mask;
+static uint32_t s_active_tile_y[16];
+static uint8_t s_active_fmt_mask;
+static uint8_t s_active_count;
 
 static struct {
     const AtlasAsset *asset;
     bool valid;
 } active_pals[ACTIVE_PALS];
+static uint32_t s_active_pal_y[16];
+static uint8_t s_active_pal_count;
 
-/* Single-tile cache so consecutive read_words rows don't re-decompress the same tile. */
+/* Small ring cache for recently decoded HTA3 tiles (avoids repeated LZ4 work). */
 static struct {
     bool valid;
     uint16_t tile_id;
     uint8_t data[TILE_BYTES] __attribute__((aligned(16)));
-} s_last_tile;
+} s_tile_ring[TILE_RING_SLOTS];
+static unsigned s_tile_ring_next;
 
 static int atlas_file = DFS_ENOFILE;
 static unsigned asset_count;
@@ -73,6 +91,101 @@ void herc_atlas_get_stats(uint32_t *bind_hits, uint32_t *bind_misses,
     if (pal_misses) *pal_misses = s_pal_misses;
 }
 #endif
+
+static inline uint32_t asset_hash_rect(int x, int y, int width, int height) {
+    uint32_t h = ((uint32_t)x * 73856093u) ^ ((uint32_t)y * 19349663u) ^
+                 ((uint32_t)width * 83492791u) ^ ((uint32_t)height * 2654435761u);
+    return (h ^ (h >> 16)) & ASSET_HASH_MASK;
+}
+
+static inline void mark_y_range(uint32_t bits[16], int y, int height) {
+    if (height <= 0) return;
+    int y0 = y < 0 ? 0 : y;
+    int y1 = y + height;
+    if (y1 > 512) y1 = 512;
+    for (int r = y0; r < y1; ++r)
+        bits[r >> 5] |= 1u << (r & 31);
+}
+
+static inline bool test_y_bit(const uint32_t bits[16], int y) {
+    y &= 511;
+    return (bits[y >> 5] & (1u << (y & 31))) != 0;
+}
+
+static inline bool test_y_range(const uint32_t bits[16], int y, int height) {
+    if (height <= 0) return false;
+    if (y < 0 || y + height > 512) return true;
+    int w0 = y >> 5, w1 = (y + height - 1) >> 5;
+    if (w0 == w1) {
+        uint32_t shift = (uint32_t)(y & 31);
+        uint32_t mask = (height >= 32) ? 0xFFFFFFFFu : (((1u << height) - 1u) << shift);
+        return (bits[w0] & mask) != 0;
+    }
+    for (int w = w0; w <= w1; ++w) {
+        uint32_t mask = 0xFFFFFFFFu;
+        if (w == w0) mask = ~((1u << (y & 31)) - 1u);
+        else if (w == w1) {
+            int rem = (y + height) & 31;
+            if (rem) mask = (1u << rem) - 1u;
+        }
+        if (bits[w] & mask) return true;
+    }
+    return false;
+}
+
+static void rebuild_active_masks(void) {
+    memset(s_active_tile_y, 0, sizeof(s_active_tile_y));
+    s_active_slot_mask = 0;
+    s_active_fmt_mask = 0;
+    s_active_count = 0;
+    for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
+        const AtlasAsset *a = active[i].asset;
+        if (!a) continue;
+        s_active_slot_mask |= 1u << i;
+        s_active_fmt_mask |= (uint8_t)(1u << a->format);
+        ++s_active_count;
+        if (!active[i].materialized)
+            mark_y_range(s_active_tile_y, a->y, a->height);
+    }
+}
+
+static void rebuild_active_pal_masks(void) {
+    memset(s_active_pal_y, 0, sizeof(s_active_pal_y));
+    s_active_pal_count = 0;
+    for (unsigned i = 0; i < ACTIVE_PALS; ++i) {
+        const AtlasAsset *p = active_pals[i].asset;
+        if (!active_pals[i].valid || !p) continue;
+        ++s_active_pal_count;
+        mark_y_range(s_active_pal_y, p->y, 1);
+    }
+}
+
+static void init_crc_table(void) {
+    for (uint32_t i = 0; i < 256; ++i) {
+        uint32_t c = i;
+        for (int b = 0; b < 8; ++b)
+            c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1u)));
+        s_crc_table[i] = c;
+    }
+}
+
+static void build_asset_index(void) {
+    for (unsigned i = 0; i < ASSET_HASH_SIZE; ++i) asset_buckets[i] = -1;
+    memset(s_atlas_tile_y, 0, sizeof(s_atlas_tile_y));
+    memset(s_atlas_pal_y, 0, sizeof(s_atlas_pal_y));
+    s_atlas_fmt_mask = 0;
+    for (unsigned i = 0; i < asset_count; ++i) {
+        const AtlasAsset *a = &assets[i];
+        uint32_t h = asset_hash_rect(a->x, a->y, a->width, a->height);
+        asset_next[i] = asset_buckets[h];
+        asset_buckets[h] = (int16_t)i;
+        s_atlas_fmt_mask |= (uint8_t)(1u << a->format);
+        if (a->format >= 3)
+            mark_y_range(s_atlas_pal_y, a->y, 1);
+        else
+            mark_y_range(s_atlas_tile_y, a->y, a->height);
+    }
+}
 
 static bool atlas_read(int offset, void *destination, int size) {
     return size >= 0 &&
@@ -134,18 +247,11 @@ static bool lz4_decompress_block(const uint8_t *src, unsigned src_len,
     return true;
 }
 
-static inline uint32_t crc32_step(uint32_t crc, uint8_t byte) {
-    crc ^= byte;
-    for (unsigned bit = 0; bit < 8; ++bit)
-        crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
-    return crc;
-}
-
 static inline void sig_update_word(uint32_t *crc, uint32_t *fnv, uint16_t word) {
     uint8_t hi = (uint8_t)(word >> 8);
     uint8_t lo = (uint8_t)(word & 0xFFu);
-    *crc = crc32_step(*crc, hi);
-    *crc = crc32_step(*crc, lo);
+    *crc = (*crc >> 8) ^ s_crc_table[(*crc ^ hi) & 0xFFu];
+    *crc = (*crc >> 8) ^ s_crc_table[(*crc ^ lo) & 0xFFu];
     *fnv = (*fnv ^ hi) * 16777619u;
     *fnv = (*fnv ^ lo) * 16777619u;
 }
@@ -206,7 +312,8 @@ static bool atlas_open_hta3(int size) {
         return false;
 
     assets = calloc(count, sizeof(*assets));
-    if (!assets) return false;
+    asset_next = calloc(count, sizeof(*asset_next));
+    if (!assets || !asset_next) goto fail;
     if (nt) {
         tile_pool = calloc(nt, sizeof(*tile_pool));
         if (!tile_pool) goto fail;
@@ -282,6 +389,7 @@ static bool atlas_open_hta3(int size) {
 
 fail:
     free(assets); assets = NULL;
+    free(asset_next); asset_next = NULL;
     free(tile_pool); tile_pool = NULL;
     free(pal_pool); pal_pool = NULL;
     return false;
@@ -297,7 +405,8 @@ static bool atlas_open_legacy(uint32_t magic, unsigned count, int size) {
         return false;
 
     assets = calloc(count, sizeof(*assets));
-    if (!assets) return false;
+    asset_next = calloc(count, sizeof(*asset_next));
+    if (!assets || !asset_next) goto fail;
     for (unsigned i = 0; i < count; ++i) {
         struct {
             uint16_t x, y, width, height;
@@ -339,12 +448,14 @@ static bool atlas_open_legacy(uint32_t magic, unsigned count, int size) {
 
 fail:
     free(assets); assets = NULL;
+    free(asset_next); asset_next = NULL;
     return false;
 }
 
 static bool atlas_open(void) {
     if (initialized) return asset_count != 0;
     initialized = true;
+    init_crc_table();
     atlas_file = dfs_open("/texture_atlas.bin");
     if (atlas_file < 0) return false;
 
@@ -358,6 +469,7 @@ static bool atlas_open(void) {
     else if (header[0] == MAGIC_HTA1 || header[0] == MAGIC_HTA2)
         ok = atlas_open_legacy(header[0], header[1], size);
     if (ok) {
+        build_asset_index();
 #ifdef HERC_TEXTURE_TRACE
         debugf("[ATLAS] opened %s: assets=%u unique_tiles=%u unique_pals=%u bytes=%d\n",
                is_hta3 ? "HTA3" : "legacy", asset_count, unique_tile_count, unique_pal_count, size);
@@ -375,15 +487,19 @@ static bool hta3_fetch_tile(const AtlasAsset *asset, unsigned tile_index, void *
     uint16_t id;
     if (!atlas_read((int)(asset->tile_offset + tile_index * 2u), &id, 2) || id >= unique_tile_count)
         return false;
-    if (s_last_tile.valid && s_last_tile.tile_id == id) {
-        memcpy(output, s_last_tile.data, TILE_BYTES);
-        return true;
+    for (unsigned i = 0; i < TILE_RING_SLOTS; ++i) {
+        if (s_tile_ring[i].valid && s_tile_ring[i].tile_id == id) {
+            memcpy(output, s_tile_ring[i].data, TILE_BYTES);
+            return true;
+        }
     }
     if (!pool_read(&tile_pool[id], output, TILE_BYTES))
         return false;
-    memcpy(s_last_tile.data, output, TILE_BYTES);
-    s_last_tile.tile_id = id;
-    s_last_tile.valid = true;
+    unsigned slot = s_tile_ring_next;
+    s_tile_ring_next = (s_tile_ring_next + 1u) & (TILE_RING_SLOTS - 1u);
+    memcpy(s_tile_ring[slot].data, output, TILE_BYTES);
+    s_tile_ring[slot].tile_id = id;
+    s_tile_ring[slot].valid = true;
     return true;
 }
 
@@ -404,23 +520,41 @@ static uint16_t uncooked_palette_word(uint16_t rgba, uint16_t stp) {
     return stp ? (uint16_t)(c15 | 0x8000u) : c15;
 }
 
+bool herc_atlas_rect_shadowed(int x, int y, int width, int height) {
+    (void)x;
+    if ((s_active_count | s_active_pal_count) == 0) return false;
+    if (s_active_count && test_y_range(s_active_tile_y, y, height)) return true;
+    if (s_active_pal_count && test_y_range(s_active_pal_y, y, height)) return true;
+    return false;
+}
+
 /* Raw readers use the active upload only when they touch an atlas region. */
 void herc_atlas_prepare_shadow(int x, int y, int width, int height, bool write) {
     if (width <= 0 || height <= 0) return;
+    if ((s_active_count | s_active_pal_count) == 0) return;
     bool wraps = x < 0 || y < 0 || width > 1024 - x || height > 512 - y;
 
-    if (write) {
+    if (write && s_active_pal_count && (wraps || test_y_range(s_active_pal_y, y, height))) {
+        bool changed = false;
         for (unsigned i = 0; i < ACTIVE_PALS; ++i) {
             const AtlasAsset *p = active_pals[i].asset;
             if (!active_pals[i].valid || !p) continue;
             int right = p->x + p->width;
             int bottom = p->y + 1;
-            if (wraps || !(x >= right || x + width <= p->x || y >= bottom || y + height <= p->y))
+            if (wraps || !(x >= right || x + width <= p->x || y >= bottom || y + height <= p->y)) {
                 active_pals[i].valid = false;
+                changed = true;
+            }
         }
+        if (changed) rebuild_active_pal_masks();
     }
 
-    for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
+    if (!s_active_count) return;
+    bool changed_active = false;
+    uint32_t mask = s_active_slot_mask;
+    while (mask) {
+        unsigned i = (unsigned)__builtin_ctz(mask);
+        mask &= mask - 1u;
         const AtlasAsset *asset = active[i].asset;
         if (!asset) continue;
         int right = asset->x + asset->width;
@@ -440,7 +574,6 @@ void herc_atlas_prepare_shadow(int x, int y, int width, int height, bool write) 
                     if (loaded) herc_texture_write_span(asset->x, asset->y + (int)row, asset->width, words);
                 }
             } else {
-                /* HTA3 stores no raw bytes: reconstruct covered words from cooked tiles into backing store only on partial overlap. */
                 int bw = 16 << asset->format, bh = 64 >> asset->format;
                 int left = align_tile_start(asset->x, bw);
                 int top = align_tile_start(asset->y, bh);
@@ -459,12 +592,17 @@ void herc_atlas_prepare_shadow(int x, int y, int width, int height, bool write) 
                 }
             }
             active[i].materialized = true;
+            changed_active = true;
 #ifdef HERC_TEXTURE_TRACE
             debugf("[ATLAS] shadow %u %u\n", asset->x, asset->y);
 #endif
         }
-        if (write) active[i].asset = NULL;
+        if (write) {
+            active[i].asset = NULL;
+            changed_active = true;
+        }
     }
+    if (changed_active) rebuild_active_masks();
 }
 
 static bool atlas_matches_legacy(const AtlasAsset *asset, uint32_t source) {
@@ -482,7 +620,6 @@ static bool atlas_matches_legacy(const AtlasAsset *asset, uint32_t source) {
 }
 
 static bool atlas_bind_slot(const AtlasAsset *asset) {
-    /* Replace existing slot covering the exact same rect if present. */
     int free_slot = -1;
     for (unsigned slot = 0; slot < ACTIVE_ASSETS; ++slot) {
         if (active[slot].asset &&
@@ -490,6 +627,7 @@ static bool atlas_bind_slot(const AtlasAsset *asset) {
             active[slot].asset->width == asset->width && active[slot].asset->height == asset->height) {
             active[slot].asset = asset;
             active[slot].materialized = false;
+            rebuild_active_masks();
             return true;
         }
         if (!active[slot].asset && free_slot < 0)
@@ -498,6 +636,7 @@ static bool atlas_bind_slot(const AtlasAsset *asset) {
     if (free_slot >= 0) {
         active[free_slot].asset = asset;
         active[free_slot].materialized = false;
+        rebuild_active_masks();
         return true;
     }
     return false;
@@ -514,10 +653,19 @@ bool herc_atlas_bind(uint32_t source, int x, int y, int width, int height, int f
         if (herc_atlas_bind_clut(source, x, y, width))
             return true;
     }
+    if ((format >= 0 && !(s_atlas_fmt_mask & (1u << format))) ||
+        !test_y_range(s_atlas_tile_y, y, height)) {
+#ifdef HERC_TEXTURE_TRACE
+        ++s_bind_misses;
+#endif
+        return false;
+    }
+    int16_t idx = asset_buckets[asset_hash_rect(x, y, width, height)];
     bool have_sig = false;
     uint32_t crc = 0, fnv = 0;
-    for (unsigned i = 0; i < asset_count; ++i) {
-        const AtlasAsset *asset = &assets[i];
+    while (idx >= 0) {
+        const AtlasAsset *asset = &assets[idx];
+        idx = asset_next[idx];
 #ifdef HERC_SWAP_RB
         if (asset->format == 2) continue;
 #endif
@@ -539,7 +687,7 @@ bool herc_atlas_bind(uint32_t source, int x, int y, int width, int height, int f
         if (atlas_bind_slot(asset)) {
 #ifdef HERC_TEXTURE_TRACE
             ++s_bind_hits;
-            debugf("[ATLAS] bind %u fmt=%lu %d %d %d %d\n", i, (unsigned long)asset->format, x, y, width, height);
+            debugf("[ATLAS] bind fmt=%lu %d %d %d %d\n", (unsigned long)asset->format, x, y, width, height);
 #endif
             return true;
         }
@@ -559,10 +707,14 @@ bool herc_atlas_bind_clut(uint32_t source, int x, int y, int count) {
     if (!atlas_open() || (count != 16 && count != 256) || (x % 16) != 0)
         return false;
     unsigned target_fmt = (count == 16) ? 3u : 4u;
+    if (!(s_atlas_fmt_mask & (1u << target_fmt)) || !test_y_bit(s_atlas_pal_y, y))
+        return false;
+    int16_t idx = asset_buckets[asset_hash_rect(x, y, count, 1)];
     uint32_t crc = 0, fnv = 0;
     bool have_sig = false;
-    for (unsigned i = 0; i < asset_count; ++i) {
-        const AtlasAsset *asset = &assets[i];
+    while (idx >= 0) {
+        const AtlasAsset *asset = &assets[idx];
+        idx = asset_next[idx];
         if (asset->format != target_fmt || asset->x != x || asset->y != y || asset->width != count)
             continue;
         bool match;
@@ -592,6 +744,7 @@ bool herc_atlas_bind_clut(uint32_t source, int x, int y, int count) {
         if (free_slot >= 0) {
             active_pals[free_slot].asset = asset;
             active_pals[free_slot].valid = true;
+            rebuild_active_pal_masks();
 #ifdef HERC_TEXTURE_TRACE
             ++s_bind_hits;
 #endif
@@ -604,8 +757,17 @@ bool herc_atlas_bind_clut(uint32_t source, int x, int y, int count) {
 }
 
 bool herc_atlas_read_tile(int x, int y, int format, void *output) {
+    if (!s_active_count || !(s_active_fmt_mask & (1u << format)) || !test_y_bit(s_active_tile_y, y)) {
+#ifdef HERC_TEXTURE_TRACE
+        ++s_tile_misses;
+#endif
+        return false;
+    }
     int bw = 16 << format, bh = 64 >> format;
-    for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
+    uint32_t mask = s_active_slot_mask;
+    while (mask) {
+        unsigned i = (unsigned)__builtin_ctz(mask);
+        mask &= mask - 1u;
         const AtlasAsset *asset = active[i].asset;
         if (!asset || asset->format != (unsigned)format) continue;
         int left = align_tile_start(asset->x, bw);
@@ -643,53 +805,67 @@ static bool fetch_palette_data(const AtlasAsset *asset, uint16_t *output) {
 /* Merge requested words from active uploads (and palettes) without requiring raw bytes in ROM. */
 void herc_atlas_read_words(int x, int y, unsigned count, uint16_t *output) {
     herc_texture_read_span(x, y, (int)count, output);
+    if (__builtin_expect((s_active_count | s_active_pal_count) == 0, 0))
+        return;
     x &= 1023;
     y &= 511;
+    bool hit_tile = s_active_count && test_y_bit(s_active_tile_y, y);
+    bool hit_pal = s_active_pal_count && test_y_bit(s_active_pal_y, y);
+    if (!hit_tile && !hit_pal)
+        return;
+
     while (count) {
         unsigned width = count < (unsigned)(1024 - x) ? count : (unsigned)(1024 - x);
-        for (unsigned i = 0; i < ACTIVE_ASSETS; ++i) {
-            const AtlasAsset *asset = active[i].asset;
-            if (!asset || active[i].materialized || y < asset->y || y >= asset->y + asset->height)
-                continue;
-            int left = x > asset->x ? x : asset->x;
-            int right = x + (int)width < asset->x + asset->width ? x + (int)width : asset->x + asset->width;
-            if (left >= right) continue;
-            if (!is_hta3) {
-                unsigned offset = (unsigned)(y - asset->y) * asset->width + (unsigned)(left - asset->x);
-                bool read = atlas_read((int)(asset->raw_offset + offset * 2u), output + left - x, (right - left) * 2);
-                assertf(read, "texture atlas: failed to read part of an active upload");
-            } else {
-                int bw = 16 << asset->format, bh = 64 >> asset->format;
-                int tleft = align_tile_start(asset->x, bw);
-                int ttop = align_tile_start(asset->y, bh);
-                int tright = tleft + (int)asset->cols * bw;
-                int tbottom = ttop + (int)asset->rows * bh;
-                if (y >= ttop && y < tbottom) {
-                    unsigned tr = (unsigned)((y - ttop) / bh);
-                    unsigned ry = (unsigned)((y - ttop) % bh);
-                    uint16_t tile[TILE_BYTES / 2] __attribute__((aligned(16)));
-                    for (int col = left; col < right; ++col) {
-                        if (col < tleft || col >= tright) continue;
-                        unsigned tc = (unsigned)((col - tleft) / bw);
-                        unsigned rx = (unsigned)((col - tleft) % bw);
-                        if (hta3_fetch_tile(asset, tr * asset->cols + tc, tile))
-                            output[col - x] = uncooked_word(tile[ry * bw + rx], asset->format);
+        if (hit_tile) {
+            uint32_t mask = s_active_slot_mask;
+            while (mask) {
+                unsigned i = (unsigned)__builtin_ctz(mask);
+                mask &= mask - 1u;
+                const AtlasAsset *asset = active[i].asset;
+                if (!asset || active[i].materialized || y < asset->y || y >= asset->y + asset->height)
+                    continue;
+                int left = x > asset->x ? x : asset->x;
+                int right = x + (int)width < asset->x + asset->width ? x + (int)width : asset->x + asset->width;
+                if (left >= right) continue;
+                if (!is_hta3) {
+                    unsigned offset = (unsigned)(y - asset->y) * asset->width + (unsigned)(left - asset->x);
+                    bool read = atlas_read((int)(asset->raw_offset + offset * 2u), output + left - x, (right - left) * 2);
+                    assertf(read, "texture atlas: failed to read part of an active upload");
+                } else {
+                    int bw = 16 << asset->format, bh = 64 >> asset->format;
+                    int tleft = align_tile_start(asset->x, bw);
+                    int ttop = align_tile_start(asset->y, bh);
+                    int tright = tleft + (int)asset->cols * bw;
+                    int tbottom = ttop + (int)asset->rows * bh;
+                    if (y >= ttop && y < tbottom) {
+                        unsigned tr = (unsigned)((y - ttop) / bh);
+                        unsigned ry = (unsigned)((y - ttop) % bh);
+                        uint16_t tile[TILE_BYTES / 2] __attribute__((aligned(16)));
+                        for (int col = left; col < right; ++col) {
+                            if (col < tleft || col >= tright) continue;
+                            unsigned tc = (unsigned)((col - tleft) / bw);
+                            unsigned rx = (unsigned)((col - tleft) % bw);
+                            if (hta3_fetch_tile(asset, tr * asset->cols + tc, tile))
+                                output[col - x] = uncooked_word(tile[ry * bw + rx], asset->format);
+                        }
                     }
                 }
             }
         }
-        for (unsigned i = 0; i < ACTIVE_PALS; ++i) {
-            const AtlasAsset *p = active_pals[i].asset;
-            if (!active_pals[i].valid || !p || y != p->y) continue;
-            int left = x > p->x ? x : p->x;
-            int right = x + (int)width < p->x + p->width ? x + (int)width : p->x + p->width;
-            if (left >= right) continue;
-            uint16_t cooked[256 * 3] __attribute__((aligned(16)));
-            if (!fetch_palette_data(p, cooked)) continue;
-            int n = p->width;
-            for (int col = left; col < right; ++col) {
-                int idx = col - p->x;
-                output[col - x] = uncooked_palette_word(cooked[idx], cooked[2 * n + idx]);
+        if (hit_pal) {
+            for (unsigned i = 0; i < ACTIVE_PALS; ++i) {
+                const AtlasAsset *p = active_pals[i].asset;
+                if (!active_pals[i].valid || !p || y != p->y) continue;
+                int left = x > p->x ? x : p->x;
+                int right = x + (int)width < p->x + p->width ? x + (int)width : p->x + p->width;
+                if (left >= right) continue;
+                uint16_t cooked[256 * 3] __attribute__((aligned(16)));
+                if (!fetch_palette_data(p, cooked)) continue;
+                int n = p->width;
+                for (int col = left; col < right; ++col) {
+                    int idx = col - p->x;
+                    output[col - x] = uncooked_palette_word(cooked[idx], cooked[2 * n + idx]);
+                }
             }
         }
         count -= width;
@@ -717,6 +893,8 @@ bool herc_atlas_get_bound_palette(int x, int y, int format, uint16_t *output) {
     (void)x; (void)y; (void)format; (void)output;
     return false;
 #else
+    if (!s_active_pal_count || !test_y_bit(s_active_pal_y, y))
+        return false;
     unsigned target_fmt = (unsigned)format + 3u;
     for (unsigned s = 0; s < ACTIVE_PALS; ++s) {
         const AtlasAsset *p = active_pals[s].asset;
@@ -745,11 +923,21 @@ bool herc_atlas_read_palette(const uint16_t *row, int x, int y, int format, uint
 #endif
         return false;
     }
+    unsigned target_fmt = (unsigned)format + 3u;
+    int width = (format == 0) ? 16 : 256;
+    if (!(s_atlas_fmt_mask & (1u << target_fmt)) || !test_y_bit(s_atlas_pal_y, y)) {
+#ifdef HERC_TEXTURE_TRACE
+        ++s_pal_misses;
+#endif
+        return false;
+    }
+    int16_t idx = asset_buckets[asset_hash_rect(x, y, width, 1)];
     uint32_t crc = 0, fnv = 0;
     bool have_sig = false;
-    for (unsigned i = 0; i < asset_count; ++i) {
-        const AtlasAsset *asset = &assets[i];
-        if (asset->format != (unsigned)format + 3u || asset->x != x || asset->y != y)
+    while (idx >= 0) {
+        const AtlasAsset *asset = &assets[idx];
+        idx = asset_next[idx];
+        if (asset->format != target_fmt || asset->x != x || asset->y != y)
             continue;
         bool match;
         if (is_hta3) {

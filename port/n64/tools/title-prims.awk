@@ -58,6 +58,136 @@ move_52200 && /\/\* 0x80052274: / {
     move_hooks++
 }
 
+# --- 80051110: level model FT4 producer (engine1 80039D34 sibling).
+# Save slot at 0x80051404 and push once UV/CLUT/TPAGE finish at block_80051488.
+/^void ov_00038350_218E8799_23889D4C_func_80051110\([^;]*$/ { ft4_51110 = 1 }
+ft4_51110 && /^\{/ {
+    print
+    print "    uint32_t np_slot_51110 = 0; (void)np_slot_51110;"
+    extra_hooks++
+    next
+}
+ft4_51110 && /\/\* 0x80051404: / {
+    print "#ifdef HERC_LEGACY_PACKETS"
+    print
+    print "#else"
+    print "    np_slot_51110 = cpu->gpr[4];"
+    print "#endif"
+    extra_hooks++
+    next
+}
+ft4_51110 && /\/\* 0x80051410: / {
+    print "#ifdef HERC_LEGACY_PACKETS"
+    print
+    print "#endif"
+    extra_hooks++
+    next
+}
+ft4_51110 && /^block_80051488:/ {
+    print
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[17];"
+    print "        n64_mem_write_u8(_p + 3, 9);"
+    print "        if (!herc_native_add_prim(np_slot_51110, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(np_slot_51110);"
+    print "            n64_mem_write_u32(_p, (_h & 0x00FFFFFFu) | 0x09000000u);"
+    print "            n64_mem_write_u32(np_slot_51110, _p & 0x00FFFFFFu);"
+    print "        }"
+    print "    }"
+    print "#endif"
+    extra_hooks++
+    next
+}
+
+# --- 80052E74: FT4 producer, slot r15, pkt r13
+/^void ov_00038350_218E8799_23889D4C_func_80052E74\([^;]*$/ { ft4_52E74 = 1 }
+ft4_52E74 && /\/\* 0x8005311C: / {
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[13], _slot = cpu->gpr[15];"
+    print "        if (!herc_native_add_prim(_slot, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_slot);"
+    print "            n64_mem_write_u32(_p, (_h & 0x00FFFFFFu) | 0x09000000u);"
+    print "            n64_mem_write_u32(_slot, _p & 0x00FFFFFFu);"
+    print "        }"
+    print "    }"
+    print "    goto block_80053138_after_ft4;"
+    print "#endif"
+    extra_hooks++
+}
+ft4_52E74 && /\/\* 0x80053138: / {
+    print "block_80053138_after_ft4:"
+    extra_hooks++
+}
+
+# --- 800531B8: FT4 producer, slot r19, pkt r13 (clut r21 written right after link)
+/^void ov_00038350_218E8799_23889D4C_func_800531B8\([^;]*$/ { ft4_531B8 = 1 }
+ft4_531B8 && /\/\* 0x800534E4: / {
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    n64_mem_write_u16(cpu->gpr[12], (uint16_t)cpu->gpr[21]);"
+    print "    cpu->gpr[16] = cpu->gpr[16] + 1;"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[13], _slot = cpu->gpr[19];"
+    print "        if (!herc_native_add_prim(_slot, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_slot);"
+    print "            n64_mem_write_u32(_p, (_h & 0x00FFFFFFu) | 0x09000000u);"
+    print "            n64_mem_write_u32(_slot, _p & 0x00FFFFFFu);"
+    print "        }"
+    print "    }"
+    print "    goto block_80053508_after_ft4;"
+    print "#endif"
+    extra_hooks++
+}
+ft4_531B8 && /\/\* 0x80053508: / {
+    print "block_80053508_after_ft4:"
+    extra_hooks++
+}
+
+# --- 80053594: FT4 producer, slot r15, pkt r11
+/^void ov_00038350_218E8799_23889D4C_func_80053594\([^;]*$/ { ft4_53594 = 1 }
+ft4_53594 && /\/\* 0x80053818: / {
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    cpu->gpr[16] = cpu->gpr[16] + 1;"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[11], _slot = cpu->gpr[15];"
+    print "        if (!herc_native_add_prim(_slot, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_slot);"
+    print "            n64_mem_write_u32(_p, (_h & 0x00FFFFFFu) | 0x09000000u);"
+    print "            n64_mem_write_u32(_slot, _p & 0x00FFFFFFu);"
+    print "        }"
+    print "    }"
+    print "    goto block_80053838_after_ft4;"
+    print "#endif"
+    extra_hooks++
+}
+ft4_53594 && /\/\* 0x80053838: / {
+    print "block_80053838_after_ft4:"
+    extra_hooks++
+}
+
+# --- 800538C0: FT4 producer, slot r19, pkt r13
+/^void ov_00038350_218E8799_23889D4C_func_800538C0\([^;]*$/ { ft4_538C0 = 1 }
+ft4_538C0 && /\/\* 0x80053C70: / {
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    cpu->gpr[16] = cpu->gpr[16] + 1;"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[13], _slot = cpu->gpr[19];"
+    print "        if (!herc_native_add_prim(_slot, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_slot);"
+    print "            n64_mem_write_u32(_p, (_h & 0x00FFFFFFu) | 0x09000000u);"
+    print "            n64_mem_write_u32(_slot, _p & 0x00FFFFFFu);"
+    print "        }"
+    print "    }"
+    print "    goto block_80053C90_after_ft4;"
+    print "#endif"
+    extra_hooks++
+}
+ft4_538C0 && /\/\* 0x80053C90: / {
+    print "block_80053C90_after_ft4:"
+    extra_hooks++
+}
+
 /^void ov_00038350_218E8799_23889D4C_func_80059038\([^;]*$/ {
     ft4 = 1
 }
@@ -92,11 +222,12 @@ ft4 && match($0, /\/\* 0x80059[0-9A-F]+: 0x/) {
     }
 }
 
-/^\}/ { move_52200 = 0; ft4 = 0 }
+/^\}/ { move_52200 = 0; ft4 = 0; ft4_51110 = 0; ft4_52E74 = 0; ft4_531B8 = 0; ft4_53594 = 0; ft4_538C0 = 0 }
 { print }
 
 END {
     if (move_hooks != 2) { print "title-prims: unexpected move_hooks " move_hooks > "/dev/stderr"; exit 1 }
     if (ft4_decl != 1) { print "title-prims: unexpected ft4_decl " ft4_decl > "/dev/stderr"; exit 1 }
+    if (extra_hooks != 12) { print "title-prims: unexpected extra_hooks " extra_hooks > "/dev/stderr"; exit 1 }
     for (pc in sdst) if (sseen[pc] != 1) { print "title-prims: store 0x" pc " not found" > "/dev/stderr"; exit 1 }
 }

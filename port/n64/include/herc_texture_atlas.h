@@ -8,6 +8,7 @@ void herc_atlas_prepare_shadow(int x, int y, int width, int height, bool write);
 bool herc_atlas_bind(uint32_t source, int x, int y, int width, int height, int format);
 bool herc_atlas_bind_clut(uint32_t source, int x, int y, int count);
 bool herc_atlas_read_tile(int x, int y, int format, void *output);
+bool herc_atlas_rect_shadowed(int x, int y, int width, int height);
 void herc_atlas_read_words(int x, int y, unsigned count, uint16_t *output);
 void herc_atlas_download(uint32_t address, int x, int y, int width, int height);
 
