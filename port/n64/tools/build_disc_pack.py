@@ -24,7 +24,9 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).resolve().parents[3]
 DISC_BIN = REPO_ROOT / "port" / "versions" / "SCES-00891" / "disc" / "Disney's Action Game featuring Hercules (Europe).bin"
 FS_DIR = REPO_ROOT / "port" / "n64" / "filesystem"
-MKASSET_BIN = Path("/opt/libdragon/bin/mkasset")
+import os
+_INST = Path(os.environ.get("N64_INST", r"C:\msys64\pyrite64-sdk"))
+MKASSET_BIN = _INST / "bin" / ("mkasset.exe" if os.name == "nt" else "mkasset")
 
 RAW = 2352
 SECTOR_SIZE = 2048
