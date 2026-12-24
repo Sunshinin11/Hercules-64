@@ -170,6 +170,103 @@ screen && /n64_mem_write_.*0x80046(DB8|DBC|DCC|DD8|DDC|DEC|DF0|DF4|DF8|DFC|E18|E
 # engine3 8003C228: background tile strips, the same producer as engine1 8003D35C.
 # Packet r15 (r6 = packet + 13), color r30, tile r10, x r14, y r24, run width r8.
 /^void ov_[0-9A-F_]+_func_8003C228\([^;]*$/ { strip = 1 }
+/^void ov_[0-9A-F_]+_func_800465C4\([^;]*$/ { mode_465C4 = 1 }
+/^void ov_[0-9A-F_]+_func_8003C5A0\([^;]*$/ { move_3C5A0 = 1 }
+/^void ov_[0-9A-F_]+_func_8003E1BC\([^;]*$/ { ft4_3E1BC = 1 }
+ft4_3E1BC && /\/\* 0x8003E4F4: / {
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    n64_mem_write_u16(cpu->gpr[12], (uint16_t)cpu->gpr[21]);"
+    print "    cpu->gpr[16] = cpu->gpr[16] + 1;"
+    print "    {"
+    print "        uint32_t _p = cpu->gpr[13], _slot = cpu->gpr[19];"
+    print "        if (!herc_native_add_prim(_slot, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_slot);"
+    print "            n64_mem_write_u32(_p, (_h & 0x00FFFFFFu) | 0x09000000u);"
+    print "            n64_mem_write_u32(_slot, _p & 0x00FFFFFFu);"
+    print "        }"
+    print "    }"
+    print "    goto block_8003E518_after_ft4;"
+    print "#endif"
+    mode_hooks++
+}
+ft4_3E1BC && /\/\* 0x8003E518: / {
+    print "block_8003E518_after_ft4:"
+    mode_hooks++
+}
+strip && /^block_8003C4F8:/ {
+    print
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    {"
+    print "        uint32_t _buf = n64_mem_read_u32(0x800683C0u);"
+    print "        n64_mem_write_u32(cpu->gpr[28] + 12800, cpu->gpr[15]);"
+    print "        if (!herc_native_add_prim(_buf + 136, _buf + 112)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_buf + 136), _t = n64_mem_read_u32(_buf + 112);"
+    print "            n64_mem_write_u32(_buf + 112, (_t & 0xFF000000u) | (_h & 0x00FFFFFFu));"
+    print "            n64_mem_write_u32(_buf + 136, (_h & 0xFF000000u) | ((_buf + 112) & 0x00FFFFFFu));"
+    print "        }"
+    print "        if (!herc_native_add_prim(_buf + 140, _buf + 124)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_buf + 140), _t = n64_mem_read_u32(_buf + 124);"
+    print "            n64_mem_write_u32(_buf + 124, (_t & 0xFF000000u) | (_h & 0x00FFFFFFu));"
+    print "            n64_mem_write_u32(_buf + 140, (_h & 0xFF000000u) | ((_buf + 124) & 0x00FFFFFFu));"
+    print "        }"
+    print "        cpu->gpr[4] = _buf;"
+    print "    }"
+    print "    goto block_8003C570_after_mode;"
+    print "#endif"
+    mode_hooks++
+    next
+}
+strip && /\/\* 0x8003C570: / {
+    print "block_8003C570_after_mode:"
+    mode_hooks++
+}
+mode_465C4 && /^block_80046CDC:/ {
+    print
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    {"
+    print "        uint32_t _p = n64_mem_read_u32(0x8006831Cu);"
+    print "        uint32_t _buf = n64_mem_read_u32(0x800683C0u);"
+    print "        n64_mem_write_u32(0x8006831Cu, _p + 12);"
+    print "        if (!herc_native_add_prim(_buf + 8304, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_buf + 8304), _t = n64_mem_read_u32(_p);"
+    print "            n64_mem_write_u32(_p, (_t & 0xFF000000u) | (_h & 0x00FFFFFFu));"
+    print "            n64_mem_write_u32(_buf + 8304, (_h & 0xFF000000u) | (_p & 0x00FFFFFFu));"
+    print "        }"
+    print "        cpu->gpr[4] = _p; cpu->gpr[6] = _buf;"
+    print "    }"
+    print "    goto block_80046D30_after_mode;"
+    print "#endif"
+    mode_hooks++
+    next
+}
+mode_465C4 && /\/\* 0x80046D30: / {
+    print "block_80046D30_after_mode:"
+    mode_hooks++
+}
+move_3C5A0 && /^block_8003C5CC:/ {
+    print
+    print "#ifndef HERC_LEGACY_PACKETS"
+    print "    {"
+    print "        uint32_t _buf = n64_mem_read_u32(0x800683C0u);"
+    print "        uint32_t _p = cpu->gpr[16];"
+    print "        cpu->gpr[16] = _p + 24;"
+    print "        n64_mem_write_u32(cpu->gpr[28] + 12800, cpu->gpr[16]);"
+    print "        if (!herc_native_add_prim(_buf + 136, _p)) {"
+    print "            uint32_t _h = n64_mem_read_u32(_buf + 136), _t = n64_mem_read_u32(_p);"
+    print "            n64_mem_write_u32(_p, (_t & 0xFF000000u) | (_h & 0x00FFFFFFu));"
+    print "            n64_mem_write_u32(_buf + 136, (_h & 0xFF000000u) | (_p & 0x00FFFFFFu));"
+    print "        }"
+    print "        cpu->gpr[5] = _buf;"
+    print "    }"
+    print "    goto block_8003C614_after_mode;"
+    print "#endif"
+    mode_hooks++
+    next
+}
+move_3C5A0 && /\/\* 0x8003C614: / {
+    print "block_8003C614_after_mode:"
+    mode_hooks++
+}
 strip && /^block_8003C3AC:/ {
     print
     print "#ifndef HERC_LEGACY_PACKETS"
@@ -204,7 +301,7 @@ mesh && match($0, /\/\* 0x80042[0-9A-F]+: 0x/) {
         seen[pc]++
     }
 }
-/^\}/ { mesh = 0; strip = 0; sprite = 0; screen = 0 }
+/^\}/ { mesh = 0; strip = 0; sprite = 0; screen = 0; mode_465C4 = 0; move_3C5A0 = 0; ft4_3E1BC = 0 }
 { print }
 END {
     for (pc in sdst) if (sseen[pc] != 1) { print "engine3-prims: sprite store 0x" pc " not found" > "/dev/stderr"; exit 1 }
@@ -212,5 +309,6 @@ END {
     if (sprite_decl != 4) { print "engine3-prims: sprite producers not found" > "/dev/stderr"; exit 1 }
     if (screen_hooks != 2 || screen_writes != 12) { print "engine3-prims: screen sprite hooks " screen_hooks " writes " screen_writes > "/dev/stderr"; exit 1 }
     if (strips != 1) { print "engine3-prims: strip hook not found" > "/dev/stderr"; exit 1 }
+    if (mode_hooks != 8) { print "engine3-prims: unexpected mode_hooks " mode_hooks > "/dev/stderr"; exit 1 }
     for (pc in hook) if (seen[pc] != 1) { print "engine3-prims: hook 0x" pc " not found" > "/dev/stderr"; exit 1 }
 }

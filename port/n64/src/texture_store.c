@@ -3,10 +3,16 @@
 #include <stdlib.h>
 #include <string.h>
 
-enum { WIDTH = 1024, HEIGHT = 512, TW = 64, TH = 16 };
+enum { WIDTH = 1024, HEIGHT = 512, TW = 64, TH = 16, TILE_BYTES = TW * TH * 2 };
 static uint16_t *tiles[HEIGHT / TH][WIDTH / TW];
 #ifdef HERC_TEXTURE_TRACE
 static unsigned resident_tiles;
+static unsigned peak_resident_tiles;
+
+unsigned herc_texture_store_blocks(void) { return resident_tiles; }
+unsigned herc_texture_store_peak_blocks(void) { return peak_resident_tiles; }
+unsigned herc_texture_store_peak_bytes(void) { return peak_resident_tiles * TILE_BYTES; }
+void herc_texture_store_stats_reset(void) { peak_resident_tiles = resident_tiles; }
 #endif
 
 static uint16_t *ensure_tile(uint16_t **slot) {
@@ -15,6 +21,8 @@ static uint16_t *ensure_tile(uint16_t **slot) {
         assertf(*slot, "texture store: failed to allocate backing tile");
 #ifdef HERC_TEXTURE_TRACE
         ++resident_tiles;
+        if (resident_tiles > peak_resident_tiles)
+            peak_resident_tiles = resident_tiles;
 #endif
     }
     return *slot;
@@ -106,6 +114,7 @@ void herc_texture_clear(int x, int y, int width, int height, uint16_t word) {
 }
 
 void herc_texture_copy(int x, int y, int width, int height, int dx, int dy) {
+    if (width <= 0 || height <= 0) return;
     bool reverse = dy > y || (dy == y && dx > x);
     int step = reverse ? -1 : 1;
     int first_row = reverse ? height - 1 : 0;
@@ -132,6 +141,8 @@ void herc_texture_upload(uint32_t address, int x, int y, int width, int height) 
         }
     }
 #ifdef HERC_TEXTURE_TRACE
-    debugf("[TEXSTORE] tiles=%u bytes=%u\n", resident_tiles, resident_tiles * (TW * TH * 2));
+    debugf("[TEXSTORE] tiles=%u bytes=%u peak_tiles=%u peak_bytes=%u\n",
+           resident_tiles, resident_tiles * TILE_BYTES,
+           peak_resident_tiles, peak_resident_tiles * TILE_BYTES);
 #endif
 }

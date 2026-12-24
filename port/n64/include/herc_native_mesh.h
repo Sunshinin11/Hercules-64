@@ -76,6 +76,7 @@ typedef struct {
 } HercNativePrim;
 
 bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p);
+bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr);
 bool herc_native_sprt_push(uint32_t packet, uint32_t slot, uint32_t color,
                            uint32_t xy, uint32_t uv_clut, uint32_t size);
 unsigned herc_native_strip_push(uint32_t packet, uint32_t slot, uint32_t color, uint16_t tile,
