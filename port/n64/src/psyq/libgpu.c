@@ -71,7 +71,30 @@ static inline void herc_emit_tex_tri_i(const int16_t *px, const int16_t *py, con
                    ((uint32_t)(uint16_t)ps[i] << 16) | (uint16_t)pt[i], 0x10000, 0x10000);
     }
     rdpq_write(20, RDPQ_OVL_ID, RDPQ_CMD_TRIANGLE, 0xC000 | ((RDPQ_CMD_TRI | 6) << 8));
-}/* Carga direta do bloco (2 KB) na TMEM com LOAD_BLOCK, como o rdpq_tex_upload faz, sem o preparo generico dele:
+}/* Mesma coisa a partir das palavras ja empacotadas no registro (xy, st) e da cor RGBA: so copia palavras para a fila do RSP.
+ * Uma unica checagem de espaco para as 22 palavras (3 x TRIANGLE_DATA de 7 + 1 TRIANGLE), ponteiro local; cada comando
+ * ainda tem a primeira palavra escrita por ultimo, como em rspq_write (o RSP so enxerga o comando completo). */
+static inline void herc_emit_tex_tri_w(const uint32_t *xy, const uint32_t *st, const uint32_t *rgba, int i0, int i1, int i2) {
+#ifdef HERC_NO_EMIT
+    return;
+#endif
+    __rdpq_autosync_use(AUTOSYNC_PIPE | AUTOSYNC_TILE(0) | AUTOSYNC_TMEM(0));
+    if (__builtin_expect(rspq_block != NULL, 0)) __rdpq_block_reserve(20);
+    if (__builtin_expect(rspq_cur_pointer > rspq_cur_sentinel - 22, 0)) rspq_next_buffer();   /* como rspq_write_begin: cabem as 22 palavras */
+    volatile uint32_t *q = rspq_cur_pointer;
+    const uint32_t hd = RDPQ_OVL_ID + ((uint32_t)RDPQ_CMD_TRIANGLE_DATA << 24);
+    const int idx[3] = { i0, i1, i2 };
+    for (int k = 0; k < 3; k++) {
+        const int i = idx[k];
+        q[1] = xy[i]; q[2] = 0; q[3] = rgba[i]; q[4] = st[i]; q[5] = 0x10000; q[6] = 0x10000;
+        q[0] = hd | (uint32_t)(32 * k);
+        q += 7;
+    }
+    q[0] = (RDPQ_OVL_ID + ((uint32_t)RDPQ_CMD_TRIANGLE << 24)) | (0xC000u | ((uint32_t)(RDPQ_CMD_TRI | 6) << 8));
+    rspq_cur_pointer = q + 1;
+    if (__builtin_expect(rspq_cur_pointer > rspq_cur_sentinel, 0)) rspq_next_buffer();
+}
+/* Carga direta do bloco (2 KB) na TMEM com LOAD_BLOCK, como o rdpq_tex_upload faz, sem o preparo generico dele:
  * os blocos tem tamanho e formato fixos, entao as tiles so precisam ser reconfiguradas quando o formato muda. */
 static int s_tcfg_fmt = -1;
 static inline void herc_tmem_load(const void *data, int tformat) {
@@ -835,7 +858,8 @@ static PalEntry* pal_cache_get(uint16_t clut, int format) {
 static TexCacheEntry* tex_cache_get(uint16_t tpage, uint8_t format, uint8_t bu, uint8_t bv) {
     const uint8_t pkey = (uint8_t)(tpage & 0x1F);
     const int gh = (format == 0) ? 64 : (format == 1) ? 32 : 16;
-    const int map_idx = ((pkey * 3 + format) * 64) + ((bv / gh) * 4 + (bu >> 6));
+    /* gh e potencia de 2 (64, 32, 16): bv / gh vira deslocamento (divu do VR4300 custa ~37 ciclos) */
+    const int map_idx = ((pkey * 3 + format) * 64) + ((bv >> (format == 0 ? 6 : format == 1 ? 5 : 4)) * 4 + (bu >> 6));
     int slot = s_blk_map[map_idx];
     if (slot >= 0) {
         TexCacheEntry *e = &s_tex_cache[slot];
@@ -1101,40 +1125,56 @@ static void draw_sprt_impl(int16_t x0, int16_t y0, int16_t w, int16_t h,
 /* Vertice no espaco da textura: x,y de tela e u,v continuos (texels desde o canto da caixa) */
 typedef struct { float x, y, u, v; float rgb[3]; } PolyV;
 
-/* Recorta o poligono contra u/v >= ou <= limite (Sutherland-Hodgman); interpola x,y,u,v */
-static int poly_clip(const PolyV *in, int n, PolyV *out, int use_v, float bound, int keep_ge) {
-    int m = 0;
-    for (int i = 0; i < n; i++) {
-        const PolyV *a = &in[i], *b = &in[(i + 1) % n];
-        float ca = use_v ? a->v : a->u, cb = use_v ? b->v : b->u;
-        bool ia = keep_ge ? (ca >= bound) : (ca <= bound);
-        bool ib = keep_ge ? (cb >= bound) : (cb <= bound);
-        if (ia) out[m++] = *a;
-        if (ia != ib) {
-            float t = (bound - ca) / (cb - ca);
-            PolyV c;
-            c.x = a->x + (b->x - a->x) * t;
-            c.y = a->y + (b->y - a->y) * t;
-            c.u = a->u + (b->u - a->u) * t;
-            c.v = a->v + (b->v - a->v) * t;
-            for (int channel = 0; channel < 3; channel++)
-                c.rgb[channel] = a->rgb[channel] + (b->rgb[channel] - a->rgb[channel]) * t;
-            out[m++] = c;
-        }
-    }
-    return m;
+static inline void polyv_copy(PolyV *d, const PolyV *s) {
+    d->x = s->x; d->y = s->y; d->u = s->u; d->v = s->v;
+    d->rgb[0] = s->rgb[0]; d->rgb[1] = s->rgb[1]; d->rgb[2] = s->rgb[2];
 }
 
-/* Recorta um triangulo ao retangulo de textura [u0,u1]x[v0,v1]; devolve o numero de vertices (0 ou >= 3) */
-static int tri_clip_to_tile(const PolyV *tri, float u0, float u1, float v0, float v1, PolyV *res) {
-    PolyV a[12], b[12];
+/* Recorta o poligono contra u/v >= ou <= limite (Sutherland-Hodgman); interpola x,y,u,v.
+ * Mesma conta (mesma ordem de operacoes em float) da versao com copia de estrutura por memcpy; so que:
+ * (1) copias campo a campo, sem chamar memcpy; (2) se todos os vertices ficam dentro devolve o proprio `in` (sem copiar);
+ * (3) se todos ficam fora devolve 0 vertices sem tocar em `out`. Devolve o ponteiro do resultado e o numero em *pm. */
+static const PolyV *poly_clip(const PolyV *in, int n, PolyV *out, int use_v, float bound, int keep_ge, int *pm) {
+    unsigned inside = 0;
+    for (int i = 0; i < n; i++) {
+        float c = use_v ? in[i].v : in[i].u;
+        inside |= (unsigned)(keep_ge ? (c >= bound) : (c <= bound)) << i;
+    }
+    if (inside == (1u << n) - 1u) { *pm = n; return in; }
+    if (inside == 0u) { *pm = 0; return out; }
+    int m = 0;
+    for (int i = 0; i < n; i++) {
+        const PolyV *a = &in[i], *b = &in[i + 1 == n ? 0 : i + 1];
+        const bool ia = (inside >> i) & 1u;
+        const bool ib = (inside >> (i + 1 == n ? 0 : i + 1)) & 1u;
+        if (ia) polyv_copy(&out[m++], a);
+        if (ia != ib) {
+            float ca = use_v ? a->v : a->u, cb = use_v ? b->v : b->u;
+            float t = (bound - ca) / (cb - ca);
+            PolyV *c = &out[m++];
+            c->x = a->x + (b->x - a->x) * t;
+            c->y = a->y + (b->y - a->y) * t;
+            c->u = a->u + (b->u - a->u) * t;
+            c->v = a->v + (b->v - a->v) * t;
+            for (int channel = 0; channel < 3; channel++)
+                c->rgb[channel] = a->rgb[channel] + (b->rgb[channel] - a->rgb[channel]) * t;
+        }
+    }
+    *pm = m;
+    return out;
+}
+
+/* Recorta um triangulo ao retangulo de textura [u0,u1]x[v0,v1]; devolve o numero de vertices (0 ou >= 3) e em *res
+ * o ponteiro do resultado (pode ser o proprio triangulo, ou um dos dois buffers sa/sb de 12 vertices) */
+static int tri_clip_to_tile(const PolyV *tri, float u0, float u1, float v0, float v1, PolyV *sa, PolyV *sb, const PolyV **res) {
     int n = 3;
-    for (int i = 0; i < 3; i++) a[i] = tri[i];
-    n = poly_clip(a, n, b, 0, u0, 1); if (n < 3) return 0;
-    n = poly_clip(b, n, a, 0, u1, 0); if (n < 3) return 0;
-    n = poly_clip(a, n, b, 1, v0, 1); if (n < 3) return 0;
-    n = poly_clip(b, n, res, 1, v1, 0);
-    return n < 3 ? 0 : n;
+    const PolyV *p = poly_clip(tri, n, sa, 0, u0, 1, &n); if (n < 3) return 0;
+    p = poly_clip(p, n, sb, 0, u1, 0, &n); if (n < 3) return 0;
+    p = poly_clip(p, n, sa, 1, v0, 1, &n); if (n < 3) return 0;
+    p = poly_clip(p, n, sb, 1, v1, 0, &n);
+    if (n < 3) return 0;
+    *res = p;
+    return n;
 }
 
 static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t *y,
@@ -1278,17 +1318,16 @@ static void draw_textured_poly_impl(int n_verts, const int16_t *x, const int16_t
             const float tu0 = (float)(bu - min_u), tu1 = (float)(bu + 64 - min_u);
             const float tv0 = (float)(bv - min_v), tv1 = (float)(bv + gh - min_v);
 
-            PolyV clipped[2][12];
+            PolyV clip_a[2][12], clip_b[2][12];
             const PolyV *vertices[2] = {tris[0], tris[1]};
             int cn[2] = {3, 3};
             if (split_texture) {
                 bool any = false;
                 for (int t = 0; t < ntri; t++) {
 #ifdef HERC_TRI_BBOX
-                    if (bb_u1[t] < tu0 || bb_u0[t] > tu1 || bb_v1[t] < tv0 || bb_v0[t] > tv1) { cn[t] = 0; vertices[t] = clipped[t]; continue; }
+                    if (bb_u1[t] < tu0 || bb_u0[t] > tu1 || bb_v1[t] < tv0 || bb_v0[t] > tv1) { cn[t] = 0; continue; }
 #endif
-                    cn[t] = tri_clip_to_tile(tris[t], tu0, tu1, tv0, tv1, clipped[t]);
-                    vertices[t] = clipped[t];
+                    cn[t] = tri_clip_to_tile(tris[t], tu0, tu1, tv0, tv1, clip_a[t], clip_b[t], &vertices[t]);
                     if (cn[t]) any = true;
                 }
                 if (!any) continue;
@@ -2017,32 +2056,32 @@ typedef struct {
     int16_t head;
 } NativeOtBucket;
 
+/* Registro da OT nativa: 64 bytes (4 linhas de 16 B do dcache do VR4300), alinhado em 16. Cabecalho de 16 B + vertices ja
+ * empacotados como as palavras de comando do rdpq (xy: x*4<<16|y*4; st: s*32<<16|t*32) para o desenho so copiar palavras.
+ * tformat/abr/blend0/shaded/passes saem de tpage+code (ver native_entry_*). Para registros que guardam o primitivo inteiro
+ * em s_ot_full (sprite, TILE, POLY, poligono que cruza bloco de textura) o indice vai em xy[0]. */
 typedef struct {
-    uint32_t rgba[4];
-    int16_t px[4];
-    int16_t py[4];
-    int16_t ps[4];
-    int16_t pt[4];
-    int16_t push_ofx;
-    int16_t push_ofy;
-    uint8_t tformat;
-    uint8_t bu;
-    uint8_t bv;
-    uint8_t passes;
-    int8_t abr;
-    int8_t blend0;
-    uint8_t single_block;
-    uint8_t shaded;
-    /* Fields the single-block draw needs. Sprites and polygons that cross texture
-     * blocks keep the whole primitive in s_ot_full (index full, else -1). */
+    int16_t push_ofx, push_ofy;
     uint16_t tpage, clut;
     uint8_t code, n_verts;
+    uint8_t bu, bv;
     uint8_t col[3];
-    int16_t full;
+    uint8_t fl;          /* bit0 = cabe num bloco de textura; bits 1..3 = passes (poligono) ou numero de palavras (registro de modo) */
+    uint32_t xy[4];
+    uint32_t st[4];
+    uint32_t rgba[4];
 #ifdef HERC_NATIVE_OT_CHECK
     HercNativePrim prim;
 #endif
-} NativeOtEntry;
+} __attribute__((aligned(16))) NativeOtEntry;
+_Static_assert(sizeof(((NativeOtEntry *)0)->xy) == 16, "xy");
+#ifndef HERC_NATIVE_OT_CHECK
+_Static_assert(sizeof(NativeOtEntry) == 64, "NativeOtEntry deve ter 64 bytes");
+#endif
+static inline int native_entry_tformat(const NativeOtEntry *e) { int t = (e->tpage >> 7) & 3; return t > 2 ? 0 : t; }
+static inline int native_entry_passes(const NativeOtEntry *e) { return e->fl >> 1; }
+static inline int native_entry_full(const NativeOtEntry *e) { return (int)e->xy[0]; }
+
 
 typedef struct {
     uint32_t env_gen;
@@ -2248,8 +2287,7 @@ static bool native_mode_push(uint32_t ot_slot_addr, uint8_t code, const uint32_t
     NativeOtEntry *e = &s_ot_pool[idx];
     e->n_verts = NATIVE_MODE_RECORD;
     e->code = code;
-    e->passes = (uint8_t)len;
-    e->full = -1;
+    e->fl = (uint8_t)(len << 1);
     for (uint32_t i = 0; i < len; i++) e->rgba[i] = words[i];
     native_ot_link(idx, head_slot, key);
     return true;
@@ -2264,7 +2302,7 @@ static bool native_full_push(uint32_t ot_slot_addr, uint8_t tag, const HercNativ
     NativeOtEntry *e = &s_ot_pool[idx];
     e->n_verts = tag;
     e->code = p->code;
-    e->full = (int16_t)s_ot_full_count;
+    e->xy[0] = (uint32_t)s_ot_full_count;
     s_ot_full[s_ot_full_count++] = *p;
     native_ot_link(idx, head_slot, key);
     return true;
@@ -2551,24 +2589,16 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
     e->col[1] = p->colors[0][1];
     e->col[2] = p->colors[0][2];
     if (need_full) {
-        e->full = (int16_t)s_ot_full_count;
+        e->xy[0] = (uint32_t)s_ot_full_count;
         s_ot_full[s_ot_full_count++] = *p;
-    } else {
-        e->full = -1;
     }
 
     const bool shaded = (p->code & 0x11u) == 0x10u;
-    const int abr = (p->tpage >> 5) & 3;
     const int passes = ((p->code & 2u) && tformat < 2) ? 2 : 1;
 
-    e->tformat = (uint8_t)tformat;
     e->bu = (uint8_t)bu0;
     e->bv = (uint8_t)bv0;
-    e->passes = (uint8_t)passes;
-    e->abr = (int8_t)abr;
-    e->blend0 = (int8_t)(((p->code & 2u) && passes == 1) ? abr : -1);
-    e->single_block = single_block ? 1u : 0u;
-    e->shaded = shaded ? 1u : 0u;
+    e->fl = (uint8_t)((passes << 1) | (single_block ? 1u : 0u));
     const int push_ofx = s_cur_drawenv.ofs[0];
     const int push_ofy = s_cur_drawenv.ofs[1] - s_draw_buffers[s_draw_buf_idx].y;
     e->push_ofx = (int16_t)push_ofx;
@@ -2576,10 +2606,8 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 
     if (single_block) {
         for (int i = 0; i < n_verts; i++) {
-            e->px[i] = (int16_t)((p->x[i] + push_ofx) * 4);
-            e->py[i] = (int16_t)((p->y[i] + push_ofy) * 4);
-            e->ps[i] = (int16_t)((p->u[i] - bu0) * 32);
-            e->pt[i] = (int16_t)((p->v[i] - bv0) * 32);
+            e->xy[i] = ((uint32_t)(uint16_t)((p->x[i] + push_ofx) * 4) << 16) | (uint16_t)((p->y[i] + push_ofy) * 4);
+            e->st[i] = ((uint32_t)(uint16_t)((p->u[i] - bu0) * 32) << 16) | (uint16_t)((p->v[i] - bv0) * 32);
             if (shaded) {
                 uint32_t cr = p->colors[i][0], cg = p->colors[i][1], cb = p->colors[i][2];
                 cr = cr < 128 ? (cr * 255 + 64) >> 7 : 255;
@@ -2601,19 +2629,19 @@ bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
 
 static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
     if (e->n_verts == NATIVE_MODE_RECORD) {
-        if (e->code == 0x80 && e->passes >= 4) {
+        if (e->code == 0x80 && native_entry_passes(e) >= 4) {
             uint32_t src = e->rgba[1], dst = e->rgba[2], sz = e->rgba[3];
             move_image((int16_t)(src & 0xFFFFu), (int16_t)(src >> 16),
                        (int16_t)(sz & 0xFFFFu), (int16_t)(sz >> 16),
                        (int16_t)(dst & 0xFFFFu), (int16_t)(dst >> 16));
         } else {
             psyq_ensure_rdpq_attached();
-            apply_mode_packet(e->code, e->rgba, e->passes);
+            apply_mode_packet(e->code, e->rgba, (uint8_t)native_entry_passes(e));
         }
         return;
     }
     if (e->n_verts == NATIVE_TILE_RECORD) {
-        const HercNativePrim *np = &s_ot_full[e->full];
+        const HercNativePrim *np = &s_ot_full[native_entry_full(e)];
         uint8_t kind = np->code & 0xFCu;
         if (kind == 0x60) s_prim_hist.tile++;
         else if (kind == 0x68) s_prim_hist.tile_1++;
@@ -2627,7 +2655,7 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
         return;
     }
     if (e->n_verts == NATIVE_POLY_RECORD) {
-        const HercNativePrim *np = &s_ot_full[e->full];
+        const HercNativePrim *np = &s_ot_full[native_entry_full(e)];
         int16_t x[4] = {0}, y[4] = {0};
         for (int i = 0; i < np->n_verts; i++) {
             x[i] = np->x[i] + ctx->ofx;
@@ -2641,7 +2669,7 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
     }
     const int n_verts = e->n_verts;
     if (n_verts == 0) {
-        const HercNativePrim *np = &s_ot_full[e->full];
+        const HercNativePrim *np = &s_ot_full[native_entry_full(e)];
         s_prim_hist.sprt++;
         s_prims_since_present = true;
         draw_sprt(np->x[0] + ctx->ofx, np->y[0] + ctx->ofy, np->x[1], np->y[1],
@@ -2662,8 +2690,8 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
     psyq_ensure_rdpq_attached();
     s_prims_since_present = true;
 
-    if (__builtin_expect(!e->single_block, 0)) {
-        const HercNativePrim *np = &s_ot_full[e->full];
+    if (__builtin_expect(!(e->fl & 1u), 0)) {
+        const HercNativePrim *np = &s_ot_full[native_entry_full(e)];
         int16_t x[4], y[4];
         for (int i = 0; i < n_verts; i++) {
             x[i] = np->x[i] + ctx->ofx;
@@ -2676,34 +2704,25 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
 #ifdef HERC_PROF
     uint64_t pf_t0 = (uint64_t)timer_ticks();
     pf_poly++;
-    if (is_quad) {
-        /* FT4 em ordem Z (0 1 / 2 3) com bordas e UV alinhadas: cabe num retangulo texturizado */
-        const bool axis = e->py[0] == e->py[1] && e->py[2] == e->py[3] && e->px[0] == e->px[2] && e->px[1] == e->px[3] &&
-                          e->pt[0] == e->pt[1] && e->pt[2] == e->pt[3] && e->ps[0] == e->ps[2] && e->ps[1] == e->ps[3];
-        pf_quad_axis += axis;
-        pf_quad_axis_flat += axis && !is_gouraud;
-        pf_quads++;
-    }
 #endif
-    int16_t adj_px[4], adj_py[4];
-    const int16_t *px = e->px;
-    const int16_t *py = e->py;
+    const uint32_t *xy = e->xy;
+    uint32_t adj_xy[4];
     if (__builtin_expect(ctx->ofx != e->push_ofx || ctx->ofy != e->push_ofy, 0)) {
         const int16_t dx4 = (int16_t)((ctx->ofx - e->push_ofx) * 4);
         const int16_t dy4 = (int16_t)((ctx->ofy - e->push_ofy) * 4);
         for (int i = 0; i < n_verts; i++) {
-            adj_px[i] = e->px[i] + dx4;
-            adj_py[i] = e->py[i] + dy4;
+            const int16_t ax = (int16_t)((int16_t)(e->xy[i] >> 16) + dx4), ay = (int16_t)((int16_t)e->xy[i] + dy4);
+            adj_xy[i] = ((uint32_t)(uint16_t)ax << 16) | (uint16_t)ay;
         }
-        px = adj_px;
-        py = adj_py;
+        xy = adj_xy;
     }
 
     if (ctx->clip_active) {
         unsigned outside = 15;
         for (int i = 0; i < n_verts && outside; i++) {
-            outside &= (px[i] < ctx->left4) | ((px[i] >= ctx->right4) << 1) |
-                       ((py[i] < ctx->top4) << 2) | ((py[i] >= ctx->bottom4) << 3);
+            const int px = (int16_t)(xy[i] >> 16), py = (int16_t)xy[i];
+            outside &= (px < ctx->left4) | ((px >= ctx->right4) << 1) |
+                       ((py < ctx->top4) << 2) | ((py >= ctx->bottom4) << 3);
         }
         if (outside) {
 #ifdef HERC_PROF
@@ -2713,34 +2732,21 @@ static void draw_native_prim(const NativeOtEntry *e, const NativeDrawCtx *ctx) {
         }
     }
 
-#ifdef HERC_PROF
-    extern uint64_t g_pf_part[3];
-    uint64_t pf_a = (uint64_t)timer_ticks();
-#endif
-    TexCacheEntry *tex = tex_cache_get(e->tpage, e->tformat, e->bu, e->bv);
-    PalEntry *pe = pal_cache_get(e->clut, e->tformat);
-#ifdef HERC_PROF
-    uint64_t pf_b = (uint64_t)timer_ticks();
-    g_pf_part[1] += pf_b - pf_a;
-#endif
-    const int passes = e->passes;
+    const int tformat = native_entry_tformat(e);
+    const int abr = (e->tpage >> 5) & 3;
+    const bool shaded = (e->code & 0x11u) == 0x10u;
+    TexCacheEntry *tex = tex_cache_get(e->tpage, (uint8_t)tformat, e->bu, e->bv);
+    PalEntry *pe = pal_cache_get(e->clut, (uint8_t)tformat);
+    const int passes = native_entry_passes(e);
     for (int pass = 0; pass < passes; pass++) {
         uint16_t *tl = !pe ? NULL : (passes == 2) ? (pass == 0 ? pe->opq : pe->stp) : pe->tlut;
-        int blend = (pass == 0) ? e->blend0 : e->abr;
-        herc_tex_pass(tex, e->tformat, pe, tl, blend,
+        int blend = (pass == 0) ? (((e->code & 2u) && passes == 1) ? abr : -1) : abr;
+        herc_tex_pass(tex, tformat, pe, tl, blend,
                       e->col[0], e->col[1], e->col[2],
-                      e->code, e->shaded != 0);
-#ifdef HERC_PROF
-        uint64_t pf_g0 = (uint64_t)timer_ticks();
-        g_pf_part[2] += pf_g0 - pf_b;
-        pf_b = pf_g0;
-#endif
-        const uint32_t *rgba = e->shaded ? e->rgba : k_white_rgba;
-        herc_emit_tex_tri_i(px, py, e->ps, e->pt, rgba, 0, 1, 2);
-        if (is_quad) herc_emit_tex_tri_i(px, py, e->ps, e->pt, rgba, 1, 3, 2);
-#ifdef HERC_PROF
-        pf_tri_t += (uint64_t)timer_ticks() - pf_g0;
-#endif
+                      e->code, shaded);
+        const uint32_t *rgba = shaded ? e->rgba : k_white_rgba;
+        herc_emit_tex_tri_w(xy, e->st, rgba, 0, 1, 2);
+        if (is_quad) herc_emit_tex_tri_w(xy, e->st, rgba, 1, 3, 2);
     }
 #ifdef HERC_PROF
     pf_poly_t += (uint64_t)timer_ticks() - pf_t0;
