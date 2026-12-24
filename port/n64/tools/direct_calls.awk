@@ -5,6 +5,8 @@
 # Applied to DSO objects before compilation.
 # Usage: awk -f tools/direct_calls.awk <source.c> <source.c>
 
+BEGIN { if (HERC_ENTRY_PC0 == "") HERC_ENTRY_PC0 = 1 }   # -v HERC_ENTRY_PC0=0 reproduz a base
+
 # -------------------------------------------------------------
 # Pass 1: Collect dispatch table, declarations, and labels
 # -------------------------------------------------------------
@@ -174,7 +176,14 @@ p2_in_fn {
             match($0, /^[[:space:]]*/)
             indent = substr($0, RSTART, RLENGTH)
 
-            printf "%s{ if (__builtin_expect(g_herc_direct_depth < 48, 1)) { g_herc_direct_depth++; cpu->pc = %s; %s(cpu); g_herc_direct_depth--; if (cpu->pc == %s) { cpu->pc = 0; goto block_%s; } return; } cpu->pc = %s; return; }\n", indent, t_lit, target_fn, r_lit, r_hex, t_lit
+            # Entrada no prologo da funcao (endereco = sufixo _func_XXXXXXXX do nome): o chamado nao precisa do switch de
+            # continuacao (cpu->pc != 0), entao passa 0 e cai direto no prologo.
+            pc_in = t_lit
+            if (HERC_ENTRY_PC0 != 0 && target_fn ~ /_func_[0-9A-Fa-f]+$/) {
+                en = target_fn; sub(/^.*_func_/, "", en)
+                if (toupper(en) == t_hex) pc_in = "0u"
+            }
+            printf "%s{ if (__builtin_expect(g_herc_direct_depth < 48, 1)) { g_herc_direct_depth++; cpu->pc = %s; %s(cpu); g_herc_direct_depth--; if (cpu->pc == %s) { cpu->pc = 0; goto block_%s; } return; } cpu->pc = %s; return; }\n", indent, pc_in, target_fn, r_lit, r_hex, t_lit
             converted_calls++
             p2_last_r_hex = ""
             p2_last_r_lit = ""

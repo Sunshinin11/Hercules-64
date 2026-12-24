@@ -29,7 +29,22 @@ endif
 N64_TRACE_DISPATCH ?= 0
 
 # Optimization -Os and safe compilation flags
-N64_CFLAGS += -Os -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks -Iinclude -I../versions/SCES-00891/generated_n64 -DN64_TRACE_DISPATCH=$(N64_TRACE_DISPATCH) -DHERC_NO_LEGACY_SIGNATURES $(HERC_DEFS)
+# libdragon (n64.mk) liga -ftrivial-auto-var-init=pattern: preenche todo local nao inicializado com 0xFE (memset em cada
+# funcao). HERC_AUTOVAR=pattern reproduz a base; o padrao abaixo desliga (medido em A/B).
+HERC_AUTOVAR ?= -ftrivial-auto-var-init=uninitialized
+N64_CFLAGS += $(HERC_AUTOVAR) -Os -fno-strict-aliasing -fwrapv -fno-delete-null-pointer-checks -Iinclude -I../versions/SCES-00891/generated_n64 -DN64_TRACE_DISPATCH=$(N64_TRACE_DISPATCH) -DHERC_NO_LEGACY_SIGNATURES $(HERC_DEFS)
+
+# Ordem das funcoes para o cache de instrucoes (VR4300: 16 KB, mapeamento direto): listas achadas por simulacao sobre um
+# traco do ares-64 (tools/icache_layout/README). HERC_HOT=0 liga na ordem natural do linker.
+HERC_HOT ?= 1
+HERC_HOT_DIR := tools/icache_layout
+ifeq ($(HERC_HOT),1)
+ifneq ($(wildcard $(HERC_HOT_DIR)/hot_exe.ld),)
+N64_LDFLAGS += --section-ordering-file=$(HERC_HOT_DIR)/hot_exe.ld
+$(BUILD_DIR)/hercules_n64.elf: $(HERC_HOT_DIR)/hot_exe.ld
+endif
+HERC_HOT_FILES := $(wildcard $(HERC_HOT_DIR)/hot_*.ld)
+endif
 
 GEN_DIR  := ../versions/SCES-00891/generated_n64
 SRC_DIR  := src
@@ -69,7 +84,7 @@ ALL_OBJS  := $(SRC_OBJS) $(PSYQ_OBJS) $(BASE_GEN_OBJS)
 $(ALL_OBJS) $(DSO_OBJS): $(BUILD_DIR)/herc-build.flags
 $(BUILD_DIR)/herc-build.flags: FORCE
 	@mkdir -p $(dir $@)
-	@printf '%s\n' '$(N64_TRACE_DISPATCH) $(DIRECT_CALLS) $(NATIVE_POINTS) $(NATIVE_OPS) $(NATIVE_IMAGES) $(NATIVE_ONLY) $(HERC_DEFS)' > $@.tmp
+	@printf '%s\n' '$(N64_TRACE_DISPATCH) $(DIRECT_CALLS) $(NATIVE_POINTS) $(NATIVE_OPS) $(NATIVE_IMAGES) $(NATIVE_ONLY) $(HERC_AUTOVAR) $(HERC_SHARED_SPILL) $(HERC_ENTRY_PC0) $(DSO_OPT) $(GPU_OPT) $(HERC_DEFS)' > $@.tmp
 	@cmp -s $@.tmp $@ || mv $@.tmp $@
 	@rm -f $@.tmp
 
@@ -141,20 +156,20 @@ $(BUILD_DIR)/dso/%.o: $(GEN_DIR)/%.c tools/direct_calls.awk tools/local_regs.awk
 	    mv $(BUILD_DIR)/dso/$*.rtps.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
 	@if [ "$(DIRECT_CALLS)" != "0" ]; then \
-	    awk -f tools/direct_calls.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.direct.c && \
+	    awk -v HERC_ENTRY_PC0=$(HERC_ENTRY_PC0) -f tools/direct_calls.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.direct.c && \
 	    mv $(BUILD_DIR)/dso/$*.direct.c $(BUILD_DIR)/dso/$*.r.c; \
 	fi
-	@awk -f tools/local_regs.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.local.c && \
+	@awk -v SHARED_SPILL=$(HERC_SHARED_SPILL) -f tools/local_regs.awk $(BUILD_DIR)/dso/$*.r.c $(BUILD_DIR)/dso/$*.r.c > $(BUILD_DIR)/dso/$*.local.c && \
 	    mv $(BUILD_DIR)/dso/$*.local.c $(BUILD_DIR)/dso/$*.r.c
-	$(N64_CC) $(N64_CFLAGS) -G 0 -DN64_DSO -c $(BUILD_DIR)/dso/$*.r.c -o $@
+	$(N64_CC) $(N64_CFLAGS) -G 0 -DN64_DSO $(DSO_OPT) -c $(BUILD_DIR)/dso/$*.r.c -o $@
 
 # Regra de link dos 14 DSOs para a pasta filesystem/
-$(DSOS): filesystem/%.dso: $(BUILD_DIR)/dso/%.o $(N64_LIBDIR)/dso.ld
+$(DSOS): filesystem/%.dso: $(BUILD_DIR)/dso/%.o $(N64_LIBDIR)/dso.ld $(HERC_HOT_FILES)
 	$(eval DSO_ELF=$(BUILD_DIR)/dso_elf/$*.elf)
 	@mkdir -p $(dir $@)
 	@mkdir -p $(dir $(DSO_ELF))
 	@echo "    [DSO] $@"
-	$(N64_LD) $(N64_DSOLDFLAGS) -Map=$(basename $(DSO_ELF)).map -o $(DSO_ELF) $(filter %.o, $^)
+	$(N64_LD) $(N64_DSOLDFLAGS) $(if $(wildcard $(HERC_HOT_DIR)/hot_$*.ld),$(if $(filter 1,$(HERC_HOT)),--section-ordering-file=$(HERC_HOT_DIR)/hot_$*.ld)) -Map=$(basename $(DSO_ELF)).map -o $(DSO_ELF) $(filter %.o, $^)
 	$(N64_SIZE) -G $(DSO_ELF)
 	$(N64_DSO) -o $(dir $@) -c $(N64_ROM_DSOCOMPRESS) $(DSO_ELF)
 	$(N64_SYM) --all $(DSO_ELF) $@.sym
@@ -163,6 +178,12 @@ $(DSOS): filesystem/%.dso: $(BUILD_DIR)/dso/%.o $(N64_LIBDIR)/dso.ld
 $(BUILD_DIR)/src/native_hot.o: N64_CFLAGS += -O2
 # Caminho de desenho (lista nativa de OT -> RDP): otimizacao propria, medida em A/B (GPU_OPT=-Os reproduz a base).
 GPU_OPT ?= -Os
+# Otimizacao dos DSOs recompilados (codigo do jogo): vazio = -Os da base.
+DSO_OPT ?=
+# 1 = saidas frias das chamadas diretas saltam para uma cauda unica de spill por funcao (codigo menor, mesma semantica).
+HERC_SHARED_SPILL ?= 1
+# 1 = chamada direta ao prologo de uma funcao passa cpu->pc = 0 (pula o switch de continuacao do chamado).
+HERC_ENTRY_PC0 ?= 1
 $(BUILD_DIR)/psyq/libgpu.o: N64_CFLAGS += $(GPU_OPT)
 $(BUILD_DIR)/src/native_hot.o: include/herc_native_mesh.h
 $(BUILD_DIR)/src/trampoline.o: include/image_signatures.h

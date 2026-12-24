@@ -24,7 +24,9 @@ void func_80011E30(CPUState* cpu);
 
 static CPUState s_cpu;
 
+extern void herc_heap_align_touch(void);
 int main(void) {
+    herc_heap_align_touch();
 #if defined(HERC_DEBUG_LOG) || defined(HERC_SHOT_FRAMES) || defined(HERC_PROF) || defined(HERC_FPSLOG)
     debug_init_isviewer(); /* log verboso so com -DHERC_DEBUG_LOG; capturas de tela so com -DHERC_SHOT_FRAMES=a,b,c */
 #endif

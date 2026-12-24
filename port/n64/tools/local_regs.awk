@@ -5,6 +5,8 @@
 # Applied to DSO objects before compilation, after direct_calls.awk.
 # Usage: awk -f tools/local_regs.awk <source.c> <source.c>
 
+BEGIN { if (SHARED_SPILL == "") SHARED_SPILL = 1 }   # -v SHARED_SPILL=0 reproduz a base (spill inline em cada saida)
+
 # -------------------------------------------------------------
 # Pass 1: Scan functions, collect register sets U and W, verify safety
 # -------------------------------------------------------------
@@ -151,6 +153,12 @@ if (p2_in_fn && !p2_brace_done) {
 
 # Function end at column 0
 if (p2_in_fn && $0 ~ /^}/) {
+    if (!p2_is_unsafe && p2_spill_used) {
+        # Cauda unica de spill: as saidas frias (profundidade, retorno em outro PC, returns) saltam para ca em vez de
+        # repetir os stores dos registradores convidados em cada ponto (so reduz codigo; a semantica e a mesma).
+        print "    herc_spill_ret: { " fn_spill[p2_fn_id] "return; }"
+    }
+    p2_spill_used = 0
     p2_in_fn = 0
     p2_brace_done = 0
     p2_is_unsafe = 0
@@ -205,7 +213,7 @@ for (n = 31; n >= 1; n--) {
 # { if (__builtin_expect(g_herc_direct_depth < 48, 1)) { ... TARGET(cpu); ... goto block_R; } return; } ... return; }
 if (line ~ /\{[[:space:]]*if[[:space:]]*\(__builtin_expect\(g_herc_direct_depth[[:space:]]*<[[:space:]]*48/) {
     # Spill before TARGET(cpu); and reload after TARGET(cpu);
-    if (match(line, /cpu->pc[[:space:]]*=[[:space:]]*0x[0-9A-Fa-f]+u;[[:space:]]*[A-Za-z0-9_]+\(cpu\);/)) {
+    if (match(line, /cpu->pc[[:space:]]*=[[:space:]]*(0x[0-9A-Fa-f]+u|0u);[[:space:]]*[A-Za-z0-9_]+\(cpu\);/)) {
         m = substr(line, RSTART, RLENGTH)
         sc = index(m, ";")
         pc_call = substr(m, 1, sc)
@@ -217,8 +225,13 @@ if (line ~ /\{[[:space:]]*if[[:space:]]*\(__builtin_expect\(g_herc_direct_depth[
 
     # Spill before each return; of the block
     if (sp != "") {
-        sub(/\}[[:space:]]*return;[[:space:]]*\}/, "} " sp "return; }", line)
-        sub(/;[[:space:]]*return;[[:space:]]*\}[[:space:]]*$/, "; " sp "return; }", line)
+        if (SHARED_SPILL) {
+            if (sub(/\}[[:space:]]*return;[[:space:]]*\}/, "} goto herc_spill_ret; }", line)) p2_spill_used = 1
+            if (sub(/;[[:space:]]*return;[[:space:]]*\}[[:space:]]*$/, "; goto herc_spill_ret; }", line)) p2_spill_used = 1
+        } else {
+            sub(/\}[[:space:]]*return;[[:space:]]*\}/, "} " sp "return; }", line)
+            sub(/;[[:space:]]*return;[[:space:]]*\}[[:space:]]*$/, "; " sp "return; }", line)
+        }
     }
     sync_points += 3
     print line
@@ -264,7 +277,8 @@ if (line ~ /return;/) {
         tmp = substr(tmp, RSTART + RLENGTH)
     }
     if (sp != "") {
-        gsub(/return;/, sp "return;", line)
+        if (SHARED_SPILL) { if (gsub(/return;/, "goto herc_spill_ret;", line)) p2_spill_used = 1 }
+        else gsub(/return;/, sp "return;", line)
     }
     print line
     next

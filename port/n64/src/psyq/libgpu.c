@@ -2334,6 +2334,34 @@ bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
         int stride = is_gouraud ? 12 : 8;
         uint32_t words = (uint32_t)(prim.n_verts * stride + (is_gouraud ? 0 : 4)) / 4u;
         if (len < words) return false;
+#ifndef HERC_NO_FAST_PACKET
+        {   /* Pacote na RAM do jogo (o caso comum): le por palavra, sem a checagem de scratchpad a cada campo.
+             * Mesmos valores da leitura campo a campo abaixo (palavras logicas do PS1, little-endian). */
+            const uint32_t pa = p_addr & 0x1FFFFFu;
+            if (__builtin_expect(pa < 0x1FFF00u, 1)) {
+                const uint8_t *pb = (const uint8_t *)g_n64_ram + pa;
+#define HERC_RD32(o) (*(const uint32_t *)(pb + (o)))
+                uint32_t w4 = HERC_RD32(4);
+                prim.colors[0][0] = (uint8_t)w4; prim.colors[0][1] = (uint8_t)(w4 >> 8); prim.colors[0][2] = (uint8_t)(w4 >> 16);
+                for (int i = 0; i < prim.n_verts; i++) {
+                    const uint32_t o = 8u + (uint32_t)(i * stride);
+                    uint32_t xyw = HERC_RD32(o), uvw = HERC_RD32(o + 4);
+                    prim.x[i] = (int16_t)xyw;
+                    prim.y[i] = (int16_t)(xyw >> 16);
+                    prim.u[i] = (uint8_t)uvw;
+                    prim.v[i] = (uint8_t)(uvw >> 8);
+                    if (i == 0) prim.clut = (uint16_t)(uvw >> 16);
+                    if (i == 1) prim.tpage = (uint16_t)(uvw >> 16);
+                    if (is_gouraud && i != 0) {
+                        uint32_t cw = HERC_RD32(o - 4);
+                        prim.colors[i][0] = (uint8_t)cw; prim.colors[i][1] = (uint8_t)(cw >> 8); prim.colors[i][2] = (uint8_t)(cw >> 16);
+                    }
+                }
+#undef HERC_RD32
+                return herc_native_ot_push(ot_slot_addr, &prim);
+            }
+        }
+#endif
         uint32_t first_xy = p_addr + 8;
         prim.clut = n64_mem_read_u16(first_xy + 6);
         prim.tpage = n64_mem_read_u16(first_xy + (uint32_t)stride + 6);
