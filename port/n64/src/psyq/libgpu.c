@@ -10,6 +10,7 @@
 #include "herc_texture_atlas.h"
 #include "herc_texture_store.h"
 #include "herc_native_mesh.h"
+#include "herc_osd_prof.h"
 #ifdef HERC_PRODUCERS
 #include <stdlib.h>
 #include <dlfcn.h>
@@ -20,6 +21,61 @@
 
 #define FB_WIDTH   320
 #define FB_HEIGHT  256
+#ifdef HERC_OSD_PROF
+/* Perfil na tela (so com -DHERC_OSD_PROF): particao disjunta via CP0 Count (TICKS_PER_SECOND). */
+static bool s_osd_started = false;
+static uint32_t s_osd_frame_t0 = 0;
+static uint32_t s_osd_n = 0;
+static uint64_t s_osd_tot = 0, s_osd_prp = 0, s_osd_drw = 0, s_osd_rdp = 0, s_osd_vbl = 0;
+static uint32_t s_osd_prims = 0, s_osd_tmem = 0, s_osd_clut = 0;
+static int s_osd_prp_depth = 0;
+static uint32_t s_osd_prp_t0 = 0;
+static int s_osd_drw_depth = 0;
+static uint32_t s_osd_drw_t0 = 0;
+static uint64_t s_osd_rdp_in_drw = 0;
+static int s_osd_rdp_depth = 0;
+static uint32_t s_osd_rdp_t0 = 0;
+static int s_osd_vbl_depth = 0;
+static uint32_t s_osd_vbl_t0 = 0;
+static char s_osd_lines[5][40] = { "OSD WAIT", "", "", "", "" };
+
+static inline void osd_prof_reset_clock(void) {
+    s_osd_started = false;
+}
+static inline void osd_prof_prp_begin(void) {
+    if (s_osd_prp_depth++ == 0) s_osd_prp_t0 = C0_COUNT();
+}
+static inline void osd_prof_prp_end(void) {
+    if (--s_osd_prp_depth == 0 && s_osd_started && s_osd_drw_depth == 0 && s_osd_rdp_depth == 0 && s_osd_vbl_depth == 0)
+        s_osd_prp += (uint32_t)(C0_COUNT() - s_osd_prp_t0);
+}
+static inline void osd_prof_drw_begin(void) {
+    if (s_osd_drw_depth++ == 0) { s_osd_drw_t0 = C0_COUNT(); s_osd_rdp_in_drw = 0; }
+}
+static inline void osd_prof_drw_end(void) {
+    if (--s_osd_drw_depth == 0 && s_osd_started) {
+        uint32_t dt = (uint32_t)(C0_COUNT() - s_osd_drw_t0);
+        s_osd_drw += (dt > s_osd_rdp_in_drw) ? ((uint64_t)dt - s_osd_rdp_in_drw) : 0ull;
+    }
+}
+static inline void osd_prof_rdp_begin(void) {
+    if (s_osd_rdp_depth++ == 0) s_osd_rdp_t0 = C0_COUNT();
+}
+static inline void osd_prof_rdp_end(void) {
+    if (--s_osd_rdp_depth == 0 && s_osd_started) {
+        uint32_t dt = (uint32_t)(C0_COUNT() - s_osd_rdp_t0);
+        s_osd_rdp += dt;
+        if (s_osd_drw_depth > 0) s_osd_rdp_in_drw += dt;
+    }
+}
+void osd_prof_vbl_begin(void) {
+    if (s_osd_vbl_depth++ == 0) s_osd_vbl_t0 = C0_COUNT();
+}
+void osd_prof_vbl_end(void) {
+    if (--s_osd_vbl_depth == 0 && s_osd_started)
+        s_osd_vbl += (uint32_t)(C0_COUNT() - s_osd_vbl_t0);
+}
+#endif
 /* Estado do RDP deixado pela ultima passada texturizada: se a proxima passada pede o mesmo modo, a mesma paleta e a
  * mesma textura, os comandos correspondentes nao sao reenviados. Qualquer outro codigo que mude o modo do RDP
  * (poligonos sem textura, preenchimentos, attach/detach) deve chamar ps_invalidate(). */
@@ -139,6 +195,9 @@ static inline void herc_tmem_load(const void *data, int tformat) {
     }
     rdpq_set_texture_image_raw(0, PhysicalAddr(data), FMT_RGBA16, pitch / 2, gh);
     rdpq_load_block(TILE1, 0, 0, 1024, pitch);
+#ifdef HERC_OSD_PROF
+    s_osd_tmem++;
+#endif
 }
 #ifdef HERC_TEX_QUEUE_AUDIT
 static uint32_t s_tlut_reads_after_wait, s_texture_reads_after_wait;
@@ -443,7 +502,134 @@ uint32_t psyq_diag_scan(uint32_t *frame_out) {
     return ((uint32_t)(idx & 3) << 30) | (sum & 0x3FFFFFFFu);
 }
 #endif
-#ifndef HERC_NO_FPS
+#ifdef HERC_OSD_PROF
+/* Painel OSD de perfil no canto superior esquerdo (fonte 3x5 ampliada 2x, fundo preto opaco, margem segura CRT). */
+static const struct { char ch; uint16_t bits; } k_osd_font[] = {
+    { ' ', 0x0000u }, { ':', 0x0410u }, { '.', 0x0002u }, { '-', 0x01C0u },
+    { '0', 0x7B6Fu }, { '1', 0x2C97u }, { '2', 0x73E7u }, { '3', 0x73CFu },
+    { '4', 0x5BC9u }, { '5', 0x79CFu }, { '6', 0x79EFu }, { '7', 0x7249u },
+    { '8', 0x7BEFu }, { '9', 0x7BCFu }, { 'B', 0x6BAFu }, { 'C', 0x7927u },
+    { 'D', 0x6B6Eu }, { 'F', 0x79A4u }, { 'G', 0x796Fu }, { 'K', 0x5BADu },
+    { 'L', 0x4927u }, { 'M', 0x5F6Du }, { 'O', 0x7B6Fu }, { 'P', 0x7BE4u },
+    { 'R', 0x6BADu }, { 'S', 0x79CFu }, { 'T', 0x7492u }, { 'V', 0x5B6Au },
+    { 'W', 0x5B7Du },
+};
+static uint16_t osd_glyph_bits(char ch) {
+    for (unsigned i = 0; i < sizeof(k_osd_font) / sizeof(k_osd_font[0]); i++) {
+        if (k_osd_font[i].ch == ch) return k_osd_font[i].bits;
+    }
+    return 0u;
+}
+static void osd_prof_draw(int buf_idx) {
+    volatile uint16_t *px = (volatile uint16_t *)((uint32_t)s_fb_pixels[buf_idx] | 0xA0000000u);
+    const int x0 = 14, y0 = 10, sc = 2, pad = 2;
+    const int cw = 4 * sc, ch_h = 6 * sc;
+    int nrows = 0, max_len = 0;
+    for (int i = 0; i < 5; i++) {
+        int l = (int)strlen(s_osd_lines[i]);
+        if (l > 0) nrows = i + 1;
+        if (l > max_len) max_len = l;
+    }
+    if (max_len > 22) max_len = 22;
+    if (nrows == 0 || max_len == 0) return;
+    int bw = max_len * cw - sc + pad * 2;
+    int bh = nrows * ch_h - sc + pad * 2;
+    if (x0 + bw > FB_WIDTH) bw = FB_WIDTH - x0;
+    if (y0 + bh > FB_HEIGHT) bh = FB_HEIGHT - y0;
+    for (int y = y0; y < y0 + bh; y++) {
+        volatile uint16_t *row = px + y * FB_WIDTH + x0;
+        for (int x = 0; x < bw; x++) row[x] = 0x0001u;
+    }
+    for (int li = 0; li < nrows; li++) {
+        const char *s = s_osd_lines[li];
+        int ly = y0 + pad + li * ch_h;
+        for (int ci = 0; s[ci] && ci < max_len; ci++) {
+            uint16_t bits = osd_glyph_bits(s[ci]);
+            if (!bits) continue;
+            int lx = x0 + pad + ci * cw;
+            for (int r = 0; r < 5; r++) {
+                for (int c = 0; c < 3; c++) {
+                    if (!((bits >> (14 - (r * 3 + c))) & 1u)) continue;
+                    for (int yy = 0; yy < sc; yy++) {
+                        int py = ly + r * sc + yy;
+                        if (py >= FB_HEIGHT) continue;
+                        volatile uint16_t *dst = px + py * FB_WIDTH + lx + c * sc;
+                        for (int xx = 0; xx < sc; xx++) {
+                            if (lx + c * sc + xx < FB_WIDTH) dst[xx] = 0xFFFFu;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+static inline uint32_t osd_ticks_to_d10ms(uint64_t ticks, uint32_t n) {
+    uint64_t denom = (uint64_t)TICKS_PER_SECOND * (uint64_t)n;
+    return (uint32_t)((ticks * 10000ull + denom / 2ull) / denom);
+}
+static void osd_prof_frame_and_draw(int buf_idx) {
+    uint32_t now = C0_COUNT();
+    if (!s_osd_started) {
+        s_osd_started = true;
+        s_osd_frame_t0 = now;
+        s_osd_n = 0;
+        s_osd_tot = s_osd_prp = s_osd_drw = s_osd_rdp = s_osd_vbl = 0;
+        s_osd_prims = s_osd_tmem = s_osd_clut = 0;
+    } else {
+        s_osd_tot += (uint32_t)(now - s_osd_frame_t0);
+        s_osd_frame_t0 = now;
+        if (++s_osd_n >= 10u) {
+            uint32_t n = s_osd_n;
+            uint64_t sum = s_osd_prp + s_osd_drw + s_osd_rdp + s_osd_vbl;
+            uint64_t log_t = (s_osd_tot > sum) ? (s_osd_tot - sum) : 0ull;
+            uint32_t tot_d = osd_ticks_to_d10ms(s_osd_tot, n);
+            uint32_t log_d = osd_ticks_to_d10ms(log_t, n);
+            uint32_t prp_d = osd_ticks_to_d10ms(s_osd_prp, n);
+            uint32_t drw_d = osd_ticks_to_d10ms(s_osd_drw, n);
+            uint32_t rdp_d = osd_ticks_to_d10ms(s_osd_rdp, n);
+            uint32_t vbl_d = osd_ticks_to_d10ms(s_osd_vbl, n);
+            uint32_t fps = s_osd_tot ? (uint32_t)(((uint64_t)n * (uint64_t)TICKS_PER_SECOND + s_osd_tot / 2ull) / s_osd_tot) : 0u;
+            unsigned ram_mb = is_memory_expanded() ? 8u : 4u;
+            heap_stats_t hs;
+            sys_get_heap_stats(&hs);
+            int free_kb = hs.free > 0 ? (hs.free / 1024) : 0;
+            uint32_t p_avg = s_osd_prims / n;
+            uint32_t t_avg = s_osd_tmem / n;
+            uint32_t c_avg = s_osd_clut / n;
+            snprintf(s_osd_lines[0], sizeof(s_osd_lines[0]), "FPS:%lu TOT:%lu.%lu %uM",
+                     (unsigned long)fps, (unsigned long)(tot_d / 10u), (unsigned long)(tot_d % 10u), ram_mb);
+            snprintf(s_osd_lines[1], sizeof(s_osd_lines[1]), "LOG:%lu.%lu PRP:%lu.%lu",
+                     (unsigned long)(log_d / 10u), (unsigned long)(log_d % 10u),
+                     (unsigned long)(prp_d / 10u), (unsigned long)(prp_d % 10u));
+            snprintf(s_osd_lines[2], sizeof(s_osd_lines[2]), "DRW:%lu.%lu RDP:%lu.%lu",
+                     (unsigned long)(drw_d / 10u), (unsigned long)(drw_d % 10u),
+                     (unsigned long)(rdp_d / 10u), (unsigned long)(rdp_d % 10u));
+            snprintf(s_osd_lines[3], sizeof(s_osd_lines[3]), "VBL:%lu.%lu FR:%dK",
+                     (unsigned long)(vbl_d / 10u), (unsigned long)(vbl_d % 10u), free_kb);
+            snprintf(s_osd_lines[4], sizeof(s_osd_lines[4]), "P:%lu T:%lu C:%lu",
+                     (unsigned long)p_avg, (unsigned long)t_avg, (unsigned long)c_avg);
+#ifdef HERC_FPSLOG
+            debugf("[OSD] fps=%lu tot=%lu.%lu log=%lu.%lu prp=%lu.%lu drw=%lu.%lu rdp=%lu.%lu vbl=%lu.%lu ram=%uM free=%dKB p=%lu t=%lu c=%lu%s\n",
+                   (unsigned long)fps,
+                   (unsigned long)(tot_d / 10u), (unsigned long)(tot_d % 10u),
+                   (unsigned long)(log_d / 10u), (unsigned long)(log_d % 10u),
+                   (unsigned long)(prp_d / 10u), (unsigned long)(prp_d % 10u),
+                   (unsigned long)(drw_d / 10u), (unsigned long)(drw_d % 10u),
+                   (unsigned long)(rdp_d / 10u), (unsigned long)(rdp_d % 10u),
+                   (unsigned long)(vbl_d / 10u), (unsigned long)(vbl_d % 10u),
+                   ram_mb, free_kb,
+                   (unsigned long)p_avg, (unsigned long)t_avg, (unsigned long)c_avg,
+                   (sum > s_osd_tot) ? " OVF" : "");
+            for (int k = 0; k < 2; k++) debugf("[pad ..............................................................................................]\n");
+#endif
+            s_osd_n = 0;
+            s_osd_tot = s_osd_prp = s_osd_drw = s_osd_rdp = s_osd_vbl = 0;
+            s_osd_prims = s_osd_tmem = s_osd_clut = 0;
+        }
+    }
+    osd_prof_draw(buf_idx);
+}
+#elif !defined(HERC_NO_FPS)
 /* Medidor de FPS: conta quadros realmente mostrados por segundo e escreve "NN" no canto superior esquerdo do
  * buffer pronto (fonte 3x5 ampliada 2x, escrita pela CPU no alias sem cache; o RDP ja terminou). */
 static const uint16_t k_fps_font[10] = {   /* 15 bits: 5 linhas de 3 bits, linha de cima = bits mais altos */
@@ -488,6 +674,9 @@ void herc_before_movie(void) {
     } else {
         rspq_wait();
     }
+#ifdef HERC_OSD_PROF
+    osd_prof_reset_clock();
+#endif
     s_frame_open = false;
     s_prims_since_present = false;
     ps_invalidate();
@@ -522,11 +711,19 @@ void psyq_present_frame(void) {
          * do jogo troca o alvo de desenho logo depois, e o desenho seguinte cai no outro buffer. */
         if (s_rdpq_attached) {
             g_herc_stage = 2;
+#ifdef HERC_OSD_PROF
+            osd_prof_rdp_begin();
+#endif
             rdpq_detach_wait();
+#ifdef HERC_OSD_PROF
+            osd_prof_rdp_end();
+#endif
             g_herc_stage = 3;
             s_rdpq_attached = false;
         }
-#ifndef HERC_NO_FPS
+#ifdef HERC_OSD_PROF
+        osd_prof_frame_and_draw(s_phys_draw);
+#elif !defined(HERC_NO_FPS)
         fps_tick(s_phys_draw);
 #endif
         s_phys_shown = s_phys_draw;
@@ -605,7 +802,13 @@ void psyq_present_frame(void) {
         extern int herc_vbl_count(void);
         int c0 = herc_vbl_count();
         uint32_t t0 = timer_ticks();
+#ifdef HERC_OSD_PROF
+        osd_prof_vbl_begin();
+#endif
         while (herc_vbl_count() == c0 && (timer_ticks() - t0) < (TICKS_PER_SECOND / 20)) { }
+#ifdef HERC_OSD_PROF
+        osd_prof_vbl_end();
+#endif
     }
     static bool s_dumped = false;
     if (!s_dumped) {
@@ -799,8 +1002,14 @@ static inline void tex_cache_sync_for(uint64_t entry_use_seq) {
 #ifdef HERC_PROF
         uint64_t pf_w0 = (uint64_t)timer_ticks();
 #endif
+#ifdef HERC_OSD_PROF
+        osd_prof_rdp_begin();
+#endif
         rdpq_sync_full(NULL, NULL);
         rspq_wait();
+#ifdef HERC_OSD_PROF
+        osd_prof_rdp_end();
+#endif
 #ifdef HERC_PROF
         pf_wait_t += (uint64_t)timer_ticks() - pf_w0; pf_wait_n++;
 #endif
@@ -1076,6 +1285,9 @@ static __attribute__((noinline)) void herc_tex_pass_slow(TexCacheEntry *e, int t
 #endif
         palette->use_seq = ++s_tex_use_seq;
         rdpq_tex_upload_tlut(tlut, 0, tformat == 0 ? 16 : 256);
+#ifdef HERC_OSD_PROF
+        s_osd_clut++;
+#endif
         uint8_t mi = r0 > g0 ? (r0 > b0 ? r0 : b0) : (g0 > b0 ? g0 : b0);
         int ma = (code & 1) ? 255 : (mi * 2 > 255 ? 255 : mi * 2);
         rdpq_set_prim_color(RGBA32(0, 0, 0, ma));
@@ -1086,6 +1298,9 @@ static __attribute__((noinline)) void herc_tex_pass_slow(TexCacheEntry *e, int t
 #endif
         e->use_seq = ++s_tex_use_seq;
         rdpq_tex_upload(TILE0, &e->surf, NULL);
+#ifdef HERC_OSD_PROF
+        s_osd_tmem++;
+#endif
         return;
     }
 
@@ -1152,6 +1367,9 @@ static __attribute__((noinline)) void herc_tex_pass_slow(TexCacheEntry *e, int t
 #endif
         palette->use_seq = ++s_tex_use_seq;
         rdpq_tex_upload_tlut(tlut, 0, tformat == 0 ? 16 : 256);
+#ifdef HERC_OSD_PROF
+        s_osd_clut++;
+#endif
 #ifdef HERC_PROF
         pf_tlutup_t += (uint64_t)timer_ticks() - pf_l0;
 #endif
@@ -2456,7 +2674,18 @@ static bool native_prim_eligible(uint32_t p_addr, uint8_t *out_code, uint32_t *o
     return false;
 }
 
+#ifdef HERC_OSD_PROF
+static bool native_add_prim_impl(uint32_t ot_slot_addr, uint32_t p_addr);
 bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
+    osd_prof_prp_begin();
+    bool ok = native_add_prim_impl(ot_slot_addr, p_addr);
+    osd_prof_prp_end();
+    return ok;
+}
+static bool native_add_prim_impl(uint32_t ot_slot_addr, uint32_t p_addr) {
+#else
+bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
+#endif
 #ifdef HERC_LEGACY_PACKETS
     (void)ot_slot_addr; (void)p_addr;
     return false;
@@ -2630,13 +2859,23 @@ bool herc_native_add_prim(uint32_t ot_slot_addr, uint32_t p_addr) {
 #endif
 #endif
 }
-#ifdef HERC_PROF
+#if defined(HERC_PROF) || defined(HERC_OSD_PROF)
 static bool native_ot_push_impl(uint32_t ot_slot_addr, const HercNativePrim *p);
 bool herc_native_ot_push(uint32_t ot_slot_addr, const HercNativePrim *p) {
+#ifdef HERC_PROF
     uint64_t t0 = (uint64_t)timer_ticks();
+#endif
+#ifdef HERC_OSD_PROF
+    osd_prof_prp_begin();
+#endif
     bool ok = native_ot_push_impl(ot_slot_addr, p);
+#ifdef HERC_OSD_PROF
+    osd_prof_prp_end();
+#endif
+#ifdef HERC_PROF
     pf_push_t += (uint64_t)timer_ticks() - t0;
     pf_push_n++;
+#endif
     return ok;
 }
 static bool native_ot_push_impl(uint32_t ot_slot_addr, const HercNativePrim *p) {
@@ -3375,6 +3614,9 @@ void herc_DrawOTag(CPUState* cpu) {
 #ifdef HERC_PROF
     uint64_t pf_d0 = (uint64_t)timer_ticks();
 #endif
+#ifdef HERC_OSD_PROF
+    osd_prof_drw_begin();
+#endif
     while (p && (p & 0x00FFFFFF) != 0x00FFFFFF && count < 16384) {
         uint32_t p_addr = 0x80000000 | (p & 0x00FFFFFF);
         uint32_t tag = n64_mem_read_u32(p_addr);
@@ -3430,6 +3672,10 @@ void herc_DrawOTag(CPUState* cpu) {
     if (native_drawn > 0) {
         native_ot_reset();
     }
+#ifdef HERC_OSD_PROF
+    osd_prof_drw_end();
+    s_osd_prims += native_drawn;
+#endif
 #ifdef HERC_GUEST_CENSUS
     census_frame(native_drawn);
 #endif

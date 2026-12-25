@@ -4,6 +4,7 @@
 #include "n64_rt.h"
 #include "herc_psyq.h"
 #include "herc_sound.h"
+#include "herc_osd_prof.h"
 
 extern void call_by_address(CPUState* cpu, uint32_t addr);
 
@@ -236,6 +237,9 @@ void herc_VSync(CPUState* cpu) {
     }
 
     uint32_t t0 = timer_ticks();
+#ifdef HERC_OSD_PROF
+    osd_prof_vbl_begin();
+#endif
     while ((s_vbl_count - s_target_vbl) < 0) {
         herc_sound_poll();
         /* Safety timeout: 100ms */
@@ -244,6 +248,9 @@ void herc_VSync(CPUState* cpu) {
             break;
         }
     }
+#ifdef HERC_OSD_PROF
+    osd_prof_vbl_end();
+#endif
 
     { extern volatile int g_herc_stage; g_herc_stage = 6; }
     /* Keep PsyQ hardware VSync count in guest RAM up to date */
