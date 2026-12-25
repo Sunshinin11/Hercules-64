@@ -131,11 +131,7 @@ static int16_t clamp_view_component(int32_t value) {
 
 /* Object visibility also passes the view-space origin to the mesh builder.
  * Calculate it at full fixed-point precision before narrowing the result. */
-void herc_project_object_origin(CPUState *cpu, bool rebase) {
-    uint32_t xy = n64_mem_read_u32(cpu->gpr[18]);
-    int x = (int16_t)xy;
-    int y = (int16_t)(xy >> 16);
-    int z = (int16_t)n64_mem_read_u16(cpu->gpr[18] + 4);
+static inline uint32_t project_object_origin_vals(int x, int y, int z, bool rebase, int16_t out_view[3]) {
     int32_t view[3];
     for (unsigned i = 0; i < 3; ++i) {
         const int16_t *row = g_gte.RT[i];
@@ -153,17 +149,214 @@ void herc_project_object_origin(CPUState *cpu, bool rebase) {
     };
     float projection_z = view[2] > UINT16_MAX ? UINT16_MAX : view[2];
     uint32_t screen = project_view_point(&camera, view_x, view_y, projection_z);
-    n64_mem_write_u32(cpu->gpr[18], screen);
 
     if (rebase) {
         /* The following legacy consumers still get their translation here. */
         for (unsigned i = 0; i < 3; ++i)
             g_gte.TR[i] = view[i];
     }
-    cpu->gpr[12] = (int32_t)view_x;
-    cpu->gpr[13] = (int32_t)view_y;
-    cpu->gpr[14] = (int32_t)view_z;
+    out_view[0] = view_x;
+    out_view[1] = view_y;
+    out_view[2] = view_z;
+    return screen;
 }
+
+void herc_project_object_origin(CPUState *cpu, bool rebase) {
+    uint32_t xy = n64_mem_read_u32(cpu->gpr[18]);
+    int x = (int16_t)xy;
+    int y = (int16_t)(xy >> 16);
+    int z = (int16_t)n64_mem_read_u16(cpu->gpr[18] + 4);
+    int16_t view[3];
+    uint32_t screen = project_object_origin_vals(x, y, z, rebase, view);
+    n64_mem_write_u32(cpu->gpr[18], screen);
+    cpu->gpr[12] = (int32_t)view[0];
+    cpu->gpr[13] = (int32_t)view[1];
+    cpu->gpr[14] = (int32_t)view[2];
+}
+
+#ifndef HERC_NO_NATIVE_CULL
+static inline int32_t mul_shr12(int32_t a, int32_t b) {
+    return (int32_t)((uint32_t)a * (uint32_t)b) >> 12;
+}
+
+static inline void trig_sincos(int16_t ang, int32_t *s_out, int32_t *c_out) {
+    uint32_t idx;
+    int32_t neg = 0;
+    if (ang >= 0) {
+        idx = (uint32_t)ang & 0x0FFFu;
+    } else {
+        idx = (uint32_t)(-(int32_t)ang) & 0x0FFFu;
+        neg = 1;
+    }
+    uint32_t w = n64_mem_read_u32(0x8002AEE0u + (idx << 2));
+    int32_t s = (int32_t)(int16_t)w;
+    *s_out = neg ? -s : s;
+    *c_out = (int32_t)w >> 16;
+}
+
+/* Exact transcription of engine1 80068EC0 (RotMatrixZYX). */
+static inline void rot_matrix_zyx_native(int16_t rx, int16_t ry, int16_t rz, int16_t m[9]) {
+    int32_t sx, cx, sy, cy, sz, cz;
+    trig_sincos(rx, &sx, &cx);
+    trig_sincos(ry, &sy, &cy);
+    trig_sincos(rz, &sz, &cz);
+
+    m[5] = (int16_t)(-sx);
+    m[2] = (int16_t)mul_shr12(sy, cx);
+    m[8] = (int16_t)mul_shr12(cy, cx);
+    m[3] = (int16_t)mul_shr12(sz, cx);
+    m[4] = (int16_t)mul_shr12(cz, cx);
+
+    int32_t sysx = mul_shr12(sy, sx);
+    m[0] = (int16_t)(mul_shr12(cy, cz) + mul_shr12(sysx, sz));
+    m[1] = (int16_t)(-mul_shr12(cy, sz) + mul_shr12(sysx, cz));
+
+    int32_t cysx = mul_shr12(cy, sx);
+    m[7] = (int16_t)(mul_shr12(sy, sz) + mul_shr12(cysx, cz));
+    m[6] = (int16_t)(-mul_shr12(sy, cz) + mul_shr12(cysx, sz));
+}
+
+/* Exact transcription of engine1 80068AD0 (ScaleMatrix). */
+static inline void scale_matrix_native(int16_t m[9], uint32_t scale_addr) {
+    int32_t sx = (int32_t)n64_mem_read_u32(scale_addr);
+    int32_t sy = (int32_t)n64_mem_read_u32(scale_addr + 4u);
+    int32_t sz = (int32_t)n64_mem_read_u32(scale_addr + 8u);
+
+    int32_t m0 = mul_shr12(m[0], sx);
+    int32_t m1 = mul_shr12(m[1], sy);
+    int32_t m2 = mul_shr12(m[2], sz);
+    int32_t m3 = mul_shr12(m[3], sx);
+    int32_t m4 = mul_shr12(m[4], sy);
+    int32_t m5 = mul_shr12(m[5], sz);
+    int32_t m6 = mul_shr12(m[6], sx);
+    int32_t m7 = mul_shr12(m[7], sy);
+    int32_t m8 = mul_shr12(m[8], sz);
+
+    g_n64_scratchpad[0] = ((uint32_t)m1 << 16) | ((uint32_t)m0 & 0xFFFFu);
+    g_n64_scratchpad[1] = ((uint32_t)m3 << 16) | ((uint32_t)m2 & 0xFFFFu);
+    g_n64_scratchpad[2] = ((uint32_t)m5 << 16) | ((uint32_t)m4 & 0xFFFFu);
+    g_n64_scratchpad[3] = ((uint32_t)m7 << 16) | ((uint32_t)m6 & 0xFFFFu);
+    g_n64_scratchpad[4] = (uint32_t)m8;
+
+    m[0] = (int16_t)m0; m[1] = (int16_t)m1; m[2] = (int16_t)m2;
+    m[3] = (int16_t)m3; m[4] = (int16_t)m4; m[5] = (int16_t)m5;
+    m[6] = (int16_t)m6; m[7] = (int16_t)m7; m[8] = (int16_t)m8;
+}
+
+/* Native C object culling (engine1 80045FA4), including inline 80068EC0
+ * (RotMatrixZYX) and 80068AD0 (ScaleMatrix). -DHERC_NO_NATIVE_CULL reverts. */
+void herc_native_80045FA4(CPUState *cpu) {
+    if (__builtin_expect(cpu->pc != 0u && cpu->pc != 0x80045FA4u, 0)) {
+        n64_trap_bad_pc(cpu->pc);
+        return;
+    }
+
+    uint32_t obj = cpu->gpr[4];
+    uint32_t r3 = n64_mem_read_u16(obj + 42u);
+    uint32_t r2 = n64_mem_read_u32(obj + 64u);
+    uint32_t mesh = n64_mem_read_u32(obj + 8u);
+    uint32_t r17;
+
+    if (r3 != r2) {
+        uint32_t r6 = n64_mem_read_u32(obj + 100u);
+        n64_mem_write_u32(obj + 64u, r3);
+
+        int32_t dx = (int32_t)(n64_mem_read_u32(mesh) - n64_mem_read_u32(obj + 84u)) >> 6;
+        int32_t sa = (int16_t)n64_mem_read_u16(0x80030000u + (((r6 - 1024u) & 0x0FFFu) << 2) - 20766u);
+        int32_t ca = (int16_t)n64_mem_read_u16(0x80030000u + ((r6 & 0x0FFFu) << 2) - 20766u);
+        int32_t dz = (int32_t)(n64_mem_read_u32(mesh + 4u) - n64_mem_read_u32(obj + 92u)) >> 6;
+
+        int32_t p_sdx = (int32_t)((uint32_t)sa * (uint32_t)dx);
+        int32_t p_cdx = (int32_t)((uint32_t)ca * (uint32_t)dx);
+        int32_t p_nsdz = (int32_t)((uint32_t)(-sa) * (uint32_t)dz);
+        int32_t p_cdz = (int32_t)((uint32_t)ca * (uint32_t)dz);
+
+        g_n64_scratchpad[20 / 4] = (uint32_t)(((int32_t)((uint32_t)p_cdx + (uint32_t)p_nsdz) >> 18) << 1);
+        g_n64_scratchpad[28 / 4] = (uint32_t)((((int32_t)((uint32_t)p_sdx + (uint32_t)p_cdz) >> 18)
+                                               + (int32_t)n64_mem_read_u32(obj + 60u)) << 1);
+
+        uint32_t r6_b = n64_mem_read_u32(obj + 100u);
+        uint32_t r2_ang = n64_mem_read_u32(mesh + 8u);
+        uint32_t r4_rx = n64_mem_read_u32(obj + 96u);
+        uint32_t g_flag = n64_mem_read_u32(0x80073B8Cu);
+        r17 = 0u - ((r2_ang & 0x0FFFu) + r6_b);
+        int16_t ry = (int16_t)(((g_flag | r17) == 0u) ? r17 : (r17 - 1u));
+
+        int16_t m[9];
+        rot_matrix_zyx_native((int16_t)r4_rx, ry, 0, m);
+        scale_matrix_native(m, 0x80069CE0u);
+
+        g_gte.RT[0][0] = m[0]; g_gte.RT[0][1] = m[1]; g_gte.RT[0][2] = m[2];
+        g_gte.RT[1][0] = m[3]; g_gte.RT[1][1] = m[4]; g_gte.RT[1][2] = m[5];
+        g_gte.RT[2][0] = m[6]; g_gte.RT[2][1] = m[7]; g_gte.RT[2][2] = m[8];
+        n64_mem_write_u32(obj + 68u, r17);
+    } else {
+        r17 = n64_mem_read_u32(obj + 68u);
+    }
+
+    g_gte.TR[0] = (int32_t)g_n64_scratchpad[5];
+    g_gte.TR[1] = (int32_t)g_n64_scratchpad[6];
+    g_gte.TR[2] = (int32_t)g_n64_scratchpad[7];
+
+    uint32_t r5 = n64_mem_read_u16(mesh + 14u) & 0x3FFFu;
+    uint32_t r4 = (n64_mem_read_u32(obj + 28u) << 6) - n64_mem_read_u32(obj + 88u);
+    uint32_t r5_x = (n64_mem_read_u32(obj + 24u) - r5) << 6;
+    uint32_t cond = n64_mem_read_u32(0x80073B8Cu) | r17;
+    int16_t vz = (int16_t)n64_mem_read_u32(obj + 56u);
+    int16_t view[3];
+
+    if (cond == 0u) {
+        g_n64_scratchpad[0x44 / 4] = (g_n64_scratchpad[0x44 / 4] & 0xFFFF0000u) | (uint16_t)vz;
+        uint32_t screen = project_object_origin_vals((int16_t)r5_x, (int16_t)r4, vz, true, view);
+        g_n64_scratchpad[0x40 / 4] = screen;
+        if ((screen >> 16) >= 257u)
+            n64_mem_write_u8(obj + 22u, 1u);
+        if ((screen & 0xFFFFu) >= 321u)
+            n64_mem_write_u8(obj + 23u, 1u);
+        n64_mem_write_u16(obj + 12u, (uint16_t)view[0]);
+        n64_mem_write_u16(obj + 14u, (uint16_t)view[1]);
+        n64_mem_write_u16(obj + 16u, (uint16_t)view[2]);
+        cpu->gpr[12] = (uint32_t)(int32_t)view[0];
+        cpu->gpr[13] = (uint32_t)(int32_t)view[1];
+        cpu->gpr[14] = (uint32_t)(int32_t)view[2];
+        int32_t depth = view[2];
+        if (depth < 192) {
+            cpu->gpr[2] = 0xFFFFFFFFu;
+        } else {
+            n64_mem_write_u16(obj + 16u, (uint16_t)(depth >> 2));
+            cpu->gpr[2] = 0u;
+        }
+    } else {
+        g_n64_scratchpad[0x44 / 4] = (g_n64_scratchpad[0x44 / 4] & 0xFFFF0000u) | (uint16_t)vz;
+        uint32_t screen = project_object_origin_vals((int16_t)(r5_x + 32u), (int16_t)r4, vz, false, view);
+        g_n64_scratchpad[0x40 / 4] = screen;
+        int16_t sx = (int16_t)(screen & 0xFFFFu);
+        if (n64_mem_read_u8(obj + 41u) != 0u) {
+            if (sx < 0)
+                n64_mem_write_u8(obj + 23u, 1u);
+        } else {
+            if (sx >= 321)
+                n64_mem_write_u8(obj + 23u, 1u);
+        }
+        n64_mem_write_u16(obj + 12u, (uint16_t)view[0]);
+        n64_mem_write_u16(obj + 14u, (uint16_t)view[1]);
+        n64_mem_write_u16(obj + 16u, (uint16_t)view[2]);
+        cpu->gpr[12] = (uint32_t)(int32_t)view[0];
+        cpu->gpr[13] = (uint32_t)(int32_t)view[1];
+        cpu->gpr[14] = (uint32_t)(int32_t)view[2];
+        int32_t depth = view[2];
+        if (depth < 256) {
+            cpu->gpr[2] = 0xFFFFFFFFu;
+        } else {
+            n64_mem_write_u16(obj + 16u, (uint16_t)(depth >> 2));
+            n64_mem_write_u32(obj + 72u, r5_x);
+            n64_mem_write_u32(obj + 76u, r4);
+            cpu->gpr[2] = 1u;
+        }
+    }
+    cpu->pc = cpu->gpr[31];
+}
+#endif
 
 static int32_t clamp_coordinate(int32_t value, int32_t minimum, int32_t maximum) {
     return value < minimum ? minimum : value > maximum ? maximum : value;

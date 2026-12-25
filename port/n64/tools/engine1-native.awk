@@ -1,6 +1,7 @@
 # Replace face tests and shaded-mesh projection. Match guest PC
 # comments within the original function, so regenerated source stays intact.
 BEGIN {
+    if (no_cull == "") no_cull = 0
     patch["80045CA0"] = "    triangle_xy[0] = cpu->gpr[3];\n    triangle_xy[1] = cpu->gpr[4];\n    triangle_xy[2] = cpu->gpr[2];"
     patch["80045CA4"] = ""
     patch["80045CA8"] = ""
@@ -65,8 +66,15 @@ BEGIN {
     print "#include \"herc_native_mesh.h\""
     print "extern void herc_native_80046318(CPUState*);"
     print "extern void herc_native_800463F8(CPUState*);"
+    if (!no_cull)
+        print "extern void herc_native_80045FA4(CPUState*);"
     includes++
     next
+}
+/\{ 0x80045FA4u, ov_[0-9A-F_]+_func_80045FA4/ {
+    if (!no_cull)
+        sub(/ov_[0-9A-F_]+_func_80045FA4/, "herc_native_80045FA4")
+    cull_dispatch++
 }
 /\{ 0x80046318u, ov_[0-9A-F_]+_func_80046318/ {
     sub(/ov_[0-9A-F_]+_func_80046318/, "herc_native_80046318")
@@ -124,7 +132,7 @@ END {
             bad = 1
         }
     }
-    if (includes != 1 || mesh_projection != 1 || offset_projection != 1) {
+    if (includes != 1 || mesh_projection != 1 || offset_projection != 1 || cull_dispatch != 1) {
         print "engine1-native: unexpected projection dispatch" > "/dev/stderr"
         bad = 1
     }
