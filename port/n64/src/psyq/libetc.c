@@ -190,6 +190,9 @@ static void vi_handler(void) {
         extern CPUState *g_current_cpu; extern volatile int g_herc_stage;
         debugf("[VI] vbl=%d frame=%lu stage=%d pc=%08lX ra=%08lX\n", s_vbl_count, (unsigned long)psyq_get_frame_counter(), g_herc_stage,
                g_current_cpu ? (unsigned long)g_current_cpu->pc : 0ul, g_current_cpu ? (unsigned long)g_current_cpu->gpr[31] : 0ul);
+#ifdef HERC_MEM_AUDIT
+        { extern uint32_t g_mem_audit_oob, g_mem_audit_scratch; debugf("[MEM_AUDIT] vbl=%d frame=%lu scratch=%lu oob=%lu\n", s_vbl_count, (unsigned long)psyq_get_frame_counter(), (unsigned long)g_mem_audit_scratch, (unsigned long)g_mem_audit_oob); }
+#endif
         for (int k = 0; k < 40; k++) debugf("[pad ..............................................................................................]\n");
     }
 #endif

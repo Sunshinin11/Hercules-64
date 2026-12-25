@@ -102,7 +102,26 @@ extern int g_prod_armed;
 void herc_prod_check(uint32_t p) __attribute__((noinline));
 #endif
 
-/* --- Word-native memory accessors ---
+#ifdef HERC_MEM_AUDIT
+extern uint32_t g_mem_audit_oob;
+extern uint32_t g_mem_audit_scratch;
+uint8_t  n64_mem_read_u8_audit(uint32_t addr);
+uint16_t n64_mem_read_u16_audit(uint32_t addr);
+uint32_t n64_mem_read_u32_audit(uint32_t addr);
+void     n64_mem_write_u8_audit(uint32_t addr, uint8_t val);
+void     n64_mem_write_u16_audit(uint32_t addr, uint16_t val);
+void     n64_mem_write_u32_audit(uint32_t addr, uint32_t val);
+#define n64_mem_read_u8(a)      n64_mem_read_u8_audit(a)
+#define n64_mem_read_u16(a)     n64_mem_read_u16_audit(a)
+#define n64_mem_read_u32(a)     n64_mem_read_u32_audit(a)
+#define n64_mem_write_u8(a, v)  n64_mem_write_u8_audit((a), (v))
+#define n64_mem_write_u16(a, v) n64_mem_write_u16_audit((a), (v))
+#define n64_mem_write_u32(a, v) n64_mem_write_u32_audit((a), (v))
+#else
+
+#ifdef HERC_MEM_BRANCHED
+
+/* Legacy branched accessors (-DHERC_MEM_BRANCHED):
  * Physical address p = addr & 0x1FFFFFFF:
  * - Scratchpad: bit 28 set -> g_n64_scratchpad[(p & 0x3FF) ...]
  * - RAM: bit 28 clear -> g_n64_ram[(p & 0x1FFFFF) ...]
@@ -170,6 +189,60 @@ static inline __attribute__((always_inline)) void n64_mem_write_u32(uint32_t add
 #endif
     *(uint32_t*)((uint8_t*)g_n64_ram + (p & 0x1FFFFCu)) = val;
 }
+
+#else /* !HERC_MEM_BRANCHED */
+
+/* g_n64_ram[0..0x1FFFFF] = 2 MB RAM; g_n64_ram[0x200000..0x2003FF] = 1 KB scratchpad.
+ * Bit 28 (0x10000000) maps directly to offset 0x200000 (>> 7). Audited 0 OOB accesses. */
+static inline __attribute__((always_inline)) uint32_t n64_mem_off(uint32_t addr) {
+    return ((addr >> 7) & 0x200000u) | (addr & 0x1FFFFFu);
+}
+
+static inline __attribute__((always_inline)) uint8_t n64_mem_read_u8(uint32_t addr) {
+    return ((const uint8_t*)g_n64_ram)[n64_mem_off(addr) ^ 3u];
+}
+
+static inline __attribute__((always_inline)) uint16_t n64_mem_read_u16(uint32_t addr) {
+    return *(const uint16_t*)((const uint8_t*)g_n64_ram + (n64_mem_off(addr) ^ 2u));
+}
+
+static inline __attribute__((always_inline)) uint32_t n64_mem_read_u32(uint32_t addr) {
+    return *(const uint32_t*)((const uint8_t*)g_n64_ram + (((addr >> 7) & 0x200000u) | (addr & 0x1FFFFCu)));
+}
+
+static inline __attribute__((always_inline)) void n64_mem_write_u8(uint32_t addr, uint8_t val) {
+#ifdef HERC_PRODUCERS_HOOK_ALL
+    if (__builtin_expect(g_prod_armed && ((addr & 0x10000000u) == 0u), 0)) {
+        uint32_t p = addr & 0x1FFFFFFFu;
+        herc_prod_check(p);
+    }
+#endif
+    ((uint8_t*)g_n64_ram)[n64_mem_off(addr) ^ 3u] = val;
+}
+
+static inline __attribute__((always_inline)) void n64_mem_write_u16(uint32_t addr, uint16_t val) {
+#ifdef HERC_PRODUCERS_HOOK_ALL
+    if (__builtin_expect(g_prod_armed && ((addr & 0x10000000u) == 0u), 0)) {
+        uint32_t p = addr & 0x1FFFFFFFu;
+        herc_prod_check(p);
+    }
+#endif
+    *(uint16_t*)((uint8_t*)g_n64_ram + (n64_mem_off(addr) ^ 2u)) = val;
+}
+
+static inline __attribute__((always_inline)) void n64_mem_write_u32(uint32_t addr, uint32_t val) {
+#ifdef HERC_PRODUCERS_HOOK
+    if (__builtin_expect(g_prod_armed && ((addr & 0x10000000u) == 0u), 0)) {
+        uint32_t p = addr & 0x1FFFFFFFu;
+        herc_prod_check(p);
+    }
+#endif
+    *(uint32_t*)((uint8_t*)g_n64_ram + (((addr >> 7) & 0x200000u) | (addr & 0x1FFFFCu))) = val;
+}
+
+#endif /* HERC_MEM_BRANCHED */
+
+#endif /* HERC_MEM_AUDIT */
 
 /* --- Unaligned memory access helpers (LWL/LWR/SWL/SWR) --- */
 
