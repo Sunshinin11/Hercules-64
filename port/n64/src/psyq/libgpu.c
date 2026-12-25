@@ -200,6 +200,7 @@ static int s_disp_mask = 0;
 /* Explicit double buffering framebuffers */
 static uint16_t s_fb_pixels[2][FB_WIDTH * FB_HEIGHT] __attribute__((aligned(64)));
 static surface_t s_ps1_fb[2];
+static surface_t s_movie_fb[2];
 static int s_draw_buf_idx = 0;   /* Active RDP drawing target (0 or 1) */
 static int s_disp_buf_idx = 1;   /* Active VI scanout buffer (0 or 1) */
 /* Hercules places the two drawing areas at y=0 and y=height in VRAM. */
@@ -364,6 +365,8 @@ static void init_framebuffers_if_needed(void) {
         memset(s_fb_pixels, 0, sizeof(s_fb_pixels));
         s_ps1_fb[0] = surface_make_linear(s_fb_pixels[0], FMT_RGBA16, FB_WIDTH, FB_HEIGHT);
         s_ps1_fb[1] = surface_make_linear(s_fb_pixels[1], FMT_RGBA16, FB_WIDTH, FB_HEIGHT);
+        s_movie_fb[0] = surface_make_linear(s_fb_pixels[0], FMT_RGBA16, FB_WIDTH, 240);
+        s_movie_fb[1] = surface_make_linear(s_fb_pixels[1], FMT_RGBA16, FB_WIDTH, 240);
         inited = true;
     }
 }
@@ -488,6 +491,17 @@ void herc_before_movie(void) {
     s_frame_open = false;
     s_prims_since_present = false;
     ps_invalidate();
+}
+
+surface_t *herc_movie_fb(int idx) {
+    init_framebuffers_if_needed();
+    return &s_movie_fb[idx & 1];
+}
+
+void herc_movie_show_fb(int idx) {
+    init_framebuffers_if_needed();
+    s_phys_shown = idx & 1;
+    vi_show(&s_movie_fb[s_phys_shown]);
 }
 
 void herc_after_movie(void) {
